@@ -59,7 +59,13 @@ enum SevenZipReader {
     private static let crcTable: [UInt32] = (0..<256).map { n in
         var v = UInt32(n); for _ in 0..<8 { v = (v & 1) == 1 ? (v >> 1) ^ 0xedb88320 : v >> 1 }; return v
     }
-    static func crc32(_ data: Data) -> UInt32 { var crc = UInt32.max; for b in data { crc = crcTable[Int((crc ^ UInt32(b)) & 255)] ^ (crc >> 8) }; return ~crc }
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc = UInt32.max
+        data.withUnsafeBytes { buffer in
+            for b in buffer { crc = crcTable[Int((crc ^ UInt32(b)) & 255)] ^ (crc >> 8) }
+        }
+        return ~crc
+    }
     private static func validate(_ coder: Coder) throws {
         let p = coder.properties
         if coder.method == Data([0]) { guard p.isEmpty else { throw fail("Copy properties") }; return }
@@ -190,7 +196,7 @@ enum SevenZipReader {
         }
         return (output,start..<offset)
     }
-    static func process(_ source: Data, selected: String?, checkpoint: () throws -> Void) throws -> (ArchiveListing,Data?) {
+    static func process(_ source: Data, selected: String?, collectAll: Bool = false, checkpoint: () throws -> Void) throws -> (ArchiveListing, Data?, [String: Data]) {
         var start = Cursor(data:source)
         guard try start.bytes(6) == Data(signature), try start.byte() == 0 else { throw fail("invalid signature/version") }
         _ = try start.byte(); let crc = UInt32(try start.real(4))
@@ -206,7 +212,7 @@ enum SevenZipReader {
             guard c.done, s.coders.count == 1, s.sizes[0].count == 1 else { throw fail("unsupported encoded header") }
             let decoded = try decode(source,s,end:end,checkpoint:checkpoint); encodedRange = decoded.1; c = Cursor(data:decoded.0[0])
         }
-        if c.done { return (ArchiveListing(items:[],compressedBytes:source.count,format:"7z"),nil) }
+        if c.done { return (ArchiveListing(items:[],compressedBytes:source.count,format:"7z"),nil,[:]) }
         try c.expect(1); var id = try c.byte(); var s: Streams?
         if id == 4 { s = try streams(&c,outputLimit:ArchiveReader.maximumDecoded,checkpoint:checkpoint); id = try c.byte() }
         var f = Files()
@@ -237,6 +243,7 @@ enum SevenZipReader {
             guard items.count <= 20_000 else { throw fail("hierarchy node limit") }
         }
         var result: Data?
+        var collected: [String: Data] = [:]
         if let s {
             let decoded = try decode(source,s,end:end,checkpoint:checkpoint)
             if let range = encodedRange, range.overlaps(decoded.1) { throw fail("overlapping header/data streams") }
@@ -244,12 +251,17 @@ enum SevenZipReader {
             for (folder, data) in decoded.0.enumerated() {
                 var position = 0
                 for size in s.sizes[folder] {
-                    try checkpoint(); let bytes = data.subdata(in:position..<position+size); position += size
-                    if let crc = digests[index], crc32(bytes) != crc { throw fail("file checksum mismatch") }
-                    if filePaths[index] == selected { result = bytes }; index += 1
+                    try checkpoint()
+                    let slice = data[position..<position+size]
+                    position += size
+                    if let crc = digests[index], crc32(slice) != crc { throw fail("file checksum mismatch") }
+                    let entryPath = filePaths[index]
+                    if entryPath == selected { result = Data(slice) }
+                    if collectAll { collected[entryPath] = Data(slice) }
+                    index += 1
                 }
             }
         }
-        return (ArchiveListing(items:Array(items.values),compressedBytes:source.count,format:"7z (Copy/LZMA1/LZMA2)"),result)
+        return (ArchiveListing(items:Array(items.values),compressedBytes:source.count,format:"7z (Copy/LZMA1/LZMA2)"),result,collected)
     }
 }

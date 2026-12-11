@@ -50,6 +50,10 @@ import Combine
         task = nil
         stopping = false
     }
+    func unload() {
+        cancel()
+        snapshot = nil
+    }
     func restart() {
         guard let snapshot else { return }
         start(root: snapshot.root, includeHidden: snapshot.includeHidden)

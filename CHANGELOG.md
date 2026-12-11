@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — Performance, archive & UI bug fixes (build 10)
+
+- Render folder Markdown previews off the main thread using cached per-bundle `JSContext` and `marked.lexer` tokens, avoiding `NSAttributedString(html:)` main-thread stalls and Swift 6 `Sendable` warnings.
+- Cache decoded archive sessions (`ArchiveSession`) to avoid redundant full-archive decompression when browsing entries, eliminate unnecessary `subdata` copies during 7z CRC checks, and add single-file `.gz` / `.bz2` preview fallback.
+- Preserve scroll position when returning from file or archive entry previews, keep Tree mode preference intact when opening archive folders, display `Modified` timestamps in archive list rows when sorted by Modified, suppress duplicate archive headers in embedded previews, auto-reset the analysis copy indicator, and make analysis bar widths responsive.
+- Fix `PDFPageMenu` pagination granularity for large PDFs and respond to memory pressure in `ThumbnailStore`.
+
 ## 1.3.3 — Pre-built downloads and installation (build 9)
 
 - Add tag-triggered, regression-gated ARM ZIP/DMG/source packaging and SHA-256 manifests; manual/PR runs do not publish. Preserve existing release metadata and refuse asset overwrites.

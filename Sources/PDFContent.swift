@@ -88,19 +88,33 @@ final class PDFPageMenu: NSObject, NSMenuDelegate {
         // Accessibility may query repeatedly while a menu is being tracked.
         // Preserve item identities; rebuilding here invalidates active choices.
         guard menu.items.isEmpty else { return }
-        guard let owner, owner.pdfView.document != nil else { return }
+        guard let owner, let document = owner.pdfView.document else { return }
+        let currentPage = owner.pdfView.currentPage.map { document.index(for:$0) + 1 } ?? 1
         if root {
-            let page = owner.pdfView.currentPage.map { (owner.pdfView.document?.index(for:$0) ?? 0)+1 } ?? 1
-            menu.addItem(NSMenuItem(title:String(page),action:nil,keyEquivalent:""))
+            menu.addItem(NSMenuItem(title:String(currentPage),action:nil,keyEquivalent:""))
         }
         let count = range.upperBound-range.lowerBound+1
-        let step = max(1,count/100 + (count%100 == 0 ? 0:1))
+        let step: Int
+        if count <= 100 {
+            step = 1
+        } else {
+            let minStep = (count + 99) / 100
+            var candidate = 25
+            while candidate < minStep {
+                if candidate == 25 { candidate = 50 }
+                else if candidate == 50 { candidate = 100 }
+                else { candidate *= 10 }
+            }
+            step = max(minStep, candidate)
+        }
         var start = range.lowerBound
         while start <= range.upperBound {
             let end = start + min(step-1,range.upperBound-start)
             if start == end {
                 let item = NSMenuItem(title:"Page \(start)",action:#selector(PDFViewerController.choosePage(_:)),keyEquivalent:"")
-                item.tag = start; item.target = owner; menu.addItem(item)
+                item.tag = start; item.target = owner
+                item.state = (start == currentPage) ? .on : .off
+                menu.addItem(item)
             } else {
                 let item = NSMenuItem(title:"\(start)–\(end)",action:nil,keyEquivalent:"")
                 let submenu = NSMenu(title:item.title)

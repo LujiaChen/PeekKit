@@ -58,6 +58,11 @@ struct FolderAnalysisView: View {
                 }
                 Divider()
             }.background(Color.primary.opacity(0.025))
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if !Task.isCancelled { copied = false }
+            }
         }
     }
     private func copy(_ snapshot: FolderAnalysisSnapshot, csv: Bool) {
@@ -78,11 +83,14 @@ struct FolderAnalysisView: View {
             if s.types.isEmpty { Text(s.state == .scanning ? "Reading file metadata…" : "No local readable files in this scope.").foregroundStyle(.secondary).padding(18) }
             let total = metric == .logical ? s.logicalBytes : s.allocatedBytes
             let types = s.sortedTypes(metric)
-            HStack(spacing: 1) {
-                ForEach(Array(types.prefix(8).enumerated()), id: \.element.id) { index, type in
-                    Rectangle().fill([Color.blue, .teal, .purple, .orange, .pink, .indigo, .green, .gray][index]).frame(width: max(1, 360 * Double(type.bytes(metric)) / Double(max(1, total))))
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 8).clipShape(Capsule()).accessibilityLabel("Largest eight type buckets by storage; rows show all types")
+            GeometryReader { geo in
+                let barWidth = max(1, geo.size.width)
+                HStack(spacing: 1) {
+                    ForEach(Array(types.prefix(8).enumerated()), id: \.element.id) { index, type in
+                        Rectangle().fill([Color.blue, .teal, .purple, .orange, .pink, .indigo, .green, .gray][index]).frame(width: max(1, barWidth * Double(type.bytes(metric)) / Double(max(1, total))))
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).clipShape(Capsule())
+            }.frame(height: 8).accessibilityLabel("Largest eight type buckets by storage; rows show all types")
             ForEach(types) { type in
                 HStack(spacing: 12) {
                     Text(type.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)

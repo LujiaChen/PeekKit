@@ -10,7 +10,14 @@ func isMarkdown(_ url: URL) -> Bool { ["md", "markdown", "mdown", "mkd", "mkdn"]
 @MainActor final class ThumbnailStore {
     static let shared = ThumbnailStore()
     let cache = NSCache<NSString, NSImage>()
-    init() { cache.countLimit = 300; cache.totalCostLimit = 32 * 1024 * 1024 }
+    private let memorySource: DispatchSourceMemoryPressure
+    init() {
+        cache.countLimit = 200
+        cache.totalCostLimit = 32 * 1024 * 1024
+        memorySource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        memorySource.setEventHandler { [weak cache] in cache?.removeAllObjects() }
+        memorySource.resume()
+    }
 }
 
 struct FileThumbnail: View {
@@ -30,7 +37,7 @@ struct FileThumbnail: View {
                    let cgImage = await Task.detached(priority: .utility, operation: { imageThumbnail(entry.url, pixels: 320) }).value {
                     guard !Task.isCancelled else { return }
                     let image = NSImage(cgImage: cgImage, size: .zero)
-                    ThumbnailStore.shared.cache.setObject(image, forKey: cacheKey, cost: Int(image.size.width * image.size.height * 4))
+                    ThumbnailStore.shared.cache.setObject(image, forKey: cacheKey, cost: max(1, cgImage.bytesPerRow * cgImage.height))
                     thumbnail = image
                     return
                 }
@@ -39,7 +46,9 @@ struct FileThumbnail: View {
                     let representation = try await withTaskCancellationHandler(operation: { try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) }, onCancel: { QLThumbnailGenerator.shared.cancel(request) })
                     guard !Task.isCancelled else { return }
                     let image = representation.nsImage
-                    ThumbnailStore.shared.cache.setObject(image, forKey: cacheKey, cost: Int(image.size.width * image.size.height * 4))
+                    let cg = representation.cgImage
+                    let cost = max(1, cg.bytesPerRow * cg.height)
+                    ThumbnailStore.shared.cache.setObject(image, forKey: cacheKey, cost: cost)
                     thumbnail = image
                 } catch { /* The file's system icon remains visible. */ }
             }
@@ -78,23 +87,30 @@ struct FolderBrowser: View {
                 }
             }.padding(16)
             Divider()
-            if let entry = model.selected {
-                FileDetail(entry: entry).id(entry.url)
-            } else {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter this folder", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
-                    if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
-                }.padding(9).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal,16).padding(.vertical,10)
-                FolderAnalysisView(analysis: model.analysis, previewFile: model.previewAnalyzedFile)
-                if model.loading { Spacer(); ProgressView("Reading folder…"); Spacer() }
-                else if let error = model.error {
-                    ContentUnavailableView { Label("Unable to read folder", systemImage: "folder.badge.questionmark") } description: { Text(error) } actions: { Button("Try Again") { model.load() } }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if model.mode == "Tree" ? model.treeRows.isEmpty : model.visible.isEmpty {
-                    ContentUnavailableView(model.query.isEmpty ? "This folder is empty" : "No matching files", systemImage: model.query.isEmpty ? "folder" : "magnifyingglass", description: Text(model.query.isEmpty ? "Files and subfolders will appear here." : "Try another name."))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if model.mode == "Tree" { tree } else if model.mode == "List" { list } else { grid }
+            ZStack {
+                VStack(spacing: 0) {
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Filter this folder", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
+                        if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
+                    }.padding(9).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal,16).padding(.vertical,10)
+                    FolderAnalysisView(analysis: model.analysis, previewFile: model.previewAnalyzedFile)
+                    if model.loading { Spacer(); ProgressView("Reading folder…"); Spacer() }
+                    else if let error = model.error {
+                        ContentUnavailableView { Label("Unable to read folder", systemImage: "folder.badge.questionmark") } description: { Text(error) } actions: { Button("Try Again") { model.load() } }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if model.mode == "Tree" ? model.treeRows.isEmpty : model.visible.isEmpty {
+                        ContentUnavailableView(model.query.isEmpty ? "This folder is empty" : "No matching files", systemImage: model.query.isEmpty ? "folder" : "magnifyingglass", description: Text(model.query.isEmpty ? "Files and subfolders will appear here." : "Try another name."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if model.mode == "Tree" { tree } else if model.mode == "List" { list } else { grid }
+                }
+                .opacity(model.selected == nil ? 1 : 0)
+                .allowsHitTesting(model.selected == nil)
+                .accessibilityHidden(model.selected != nil)
+                if let entry = model.selected {
+                    FileDetail(entry: entry).id(entry.url)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                }
             }
             Divider()
             HStack(spacing: 4) {
@@ -180,7 +196,7 @@ struct FolderBrowser: View {
         return CGFloat(widths.reduce(0,+))
     }
     private var listHeader: some View {
-HStack { Text("Name").frame(maxWidth: .infinity, alignment: .leading); if typeColumn { Text("Type").frame(width: 100, alignment: .leading) }; if dateColumn { Text("Modified").frame(width: 140, alignment: .leading) }; if sizeColumn { Text("Size").frame(width: 85, alignment: .trailing) }; if allocatedColumn { Text("Allocated").frame(width:100) }; if createdColumn { Text("Created").frame(width:140) }; if accessedColumn { Text("Accessed").frame(width:140) }; if extensionColumn { Text("Extension").frame(width:80) } }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,20).padding(.bottom,6)
+HStack { Text("Name").frame(maxWidth: .infinity, alignment: .leading); if typeColumn { Text("Type").frame(width: 100, alignment: .leading) }; if dateColumn { Text("Modified").frame(width: 140, alignment: .leading) }; if sizeColumn { Text("Size").frame(width: 85, alignment: .trailing) }; if allocatedColumn { Text("Allocated").frame(width:100, alignment: .trailing) }; if createdColumn { Text("Created").frame(width:140, alignment: .leading) }; if accessedColumn { Text("Accessed").frame(width:140, alignment: .leading) }; if extensionColumn { Text("Extension").frame(width:80, alignment: .leading) } }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,20).padding(.bottom,6)
     }
     private func listCell(_ entry: FolderEntry, index: Int) -> some View {
 HStack(spacing: 10) {
@@ -188,11 +204,11 @@ HStack(spacing: 10) {
                                 Text(entry.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                                 if typeColumn { Text(entry.kind).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 100, alignment: .leading) }
                                 if dateColumn { Text(entry.modified?.formatted(date: .abbreviated, time: .shortened) ?? "—").font(.caption).foregroundStyle(.secondary).frame(width: 140, alignment: .leading) }
-                                if sizeColumn { Text(entry.isFolder ? "—" : fileSize(entry.size)).font(.caption).foregroundStyle(.secondary).frame(width: 85, alignment: .trailing) }
-                                if allocatedColumn { Text(entry.allocated.map(fileSize) ?? "—").font(.caption).frame(width:100) }
-                                if createdColumn { Text(entry.created?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).frame(width:140) }
-                                if accessedColumn { Text(entry.accessed?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).frame(width:140) }
-                                if extensionColumn { Text(entry.fileExtension).font(.caption).frame(width:80) }
+                                if sizeColumn { Text(entry.isFolder ? "—" : fileSize(entry.size)).font(.caption).foregroundStyle(.secondary).monospacedDigit().frame(width: 85, alignment: .trailing) }
+                                if allocatedColumn { Text(entry.isFolder ? "—" : (entry.allocated.map(fileSize) ?? "—")).font(.caption).foregroundStyle(.secondary).monospacedDigit().frame(width:100, alignment: .trailing) }
+                                if createdColumn { Text(entry.created?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).foregroundStyle(.secondary).frame(width:140, alignment: .leading) }
+                                if accessedColumn { Text(entry.accessed?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).foregroundStyle(.secondary).frame(width:140, alignment: .leading) }
+                                if extensionColumn { Text(entry.fileExtension.isEmpty ? "—" : entry.fileExtension).font(.caption).foregroundStyle(.secondary).frame(width:80, alignment: .leading) }
                                 Image(systemName: entry.isFolder ? "chevron.right" : "eye").font(.caption2).foregroundStyle(.tertiary).frame(width: 12)
                             }.padding(.horizontal,12).padding(.vertical,6).background(model.focused == entry.url ? Color.accentColor.opacity(0.16) : Color.clear).background(index.isMultiple(of: 2) ? Color.primary.opacity(0.035) : Color.clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
     }
@@ -242,7 +258,7 @@ struct FileDetail: View {
                 Button { showingInspector = true } label: { Image(systemName: "info.circle") }
                     .help("File information").accessibilityLabel("File information")
             }.padding(.horizontal,20).padding(.top,16)
-            if ArchiveReader.recognizes(entry.url) { ArchiveBrowser(url:entry.url) }
+            if ArchiveReader.recognizes(entry.url) { ArchiveBrowser(url:entry.url, embedded:true) }
             else if markdown {
                 #if FOLDER_EXTENSION
                 NativeMarkdownContent(url: entry.url).id(entry.url)
@@ -260,6 +276,7 @@ struct FileDetail: View {
         .task(id: entry.url) {
             markdown = false; text = nil; image = nil; pdf = nil; ready = false
             defer { ready = true }
+            if ArchiveReader.recognizes(entry.url) { return }
             let url = entry.url
             let worker = Task.detached(priority: .userInitiated) { try PreviewPayload.load(url) }
             do {

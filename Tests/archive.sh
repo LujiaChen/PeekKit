@@ -42,6 +42,9 @@ b=bytearray((r/'valid.tar').read_bytes());b[0]^=1;(r/'checksum.tar').write_bytes
 with tarfile.open(r/'conflict.tar','w') as a:
  a.addfile(tarfile.TarInfo('file'));a.addfile(tarfile.TarInfo('file/child'))
 (r/'secret.txt').write_text('secret');subprocess.run(['/usr/bin/zip','-q','-P','fixture-password',str(r/'encrypted.zip'),'secret.txt'],cwd=r,check=True)
+import bz2
+with gzip.open(r/'app.log.gz','wb') as f:f.write(b'log line 1\n')
+(r/'dump.sql.bz2').write_bytes(bz2.compress(b'SELECT 1;\n'))
 PY
 python3 "$ROOT/Tests/make-sevenzip.py" "$TEMP"
 cp "$ROOT/Tests/fixtures/"*.7z "$TEMP/"

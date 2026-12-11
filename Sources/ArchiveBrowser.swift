@@ -5,9 +5,11 @@ import os
 
 struct ArchiveBrowser: View {
     let url: URL
+    var embedded: Bool = false
     @State private var cancelled = false
     @FocusState private var browserFocused: Bool
-    @State private var listing: ArchiveListing?
+    @State private var session: ArchiveReader.ArchiveSession?
+    private var listing: ArchiveListing? { session?.listing }
     @State private var error: String?
     @State private var current = ""
     @State private var query = ""
@@ -21,21 +23,48 @@ struct ArchiveBrowser: View {
     var body: some View {
         VStack(spacing:12) {
             toolbar
-            if let selected { ArchiveEntryPreview(url:url,entry:selected).id(selected.path) }
-            else if let listing {
-                HStack { Image(systemName:"magnifyingglass"); TextField("Search archive paths",text:$query).textFieldStyle(.roundedBorder) }
-                Text("\(listing.format) · \(fileSize(Int64(listing.compressedBytes))) archive · \(listing.items.count) nodes").font(.caption).foregroundStyle(.secondary)
-                contentRows
-                HStack { Button("Archive root") { current = "" }; Text(current).lineLimit(1); Spacer(); Text("Uncompressed sizes · no disk extraction").foregroundStyle(.secondary) }.font(.caption)
-            } else if let error { ContentUnavailableView("Unable to read archive",systemImage:"archivebox",description:Text(error)); Button("Retry") { cancelled = false } }
-            else { ProgressView("Validating archive…"); Button("Cancel") { cancelled = true }; Spacer() }
+            ZStack {
+                if let listing {
+                    VStack(spacing:12) {
+                        HStack { Image(systemName:"magnifyingglass"); TextField("Search archive paths",text:$query).textFieldStyle(.roundedBorder) }
+                        Text("\(listing.format) · \(fileSize(Int64(listing.compressedBytes))) archive · \(listing.items.count) nodes").font(.caption).foregroundStyle(.secondary)
+                        contentRows
+                        HStack { Button("Archive root") { current = "" }; Text(current).lineLimit(1); Spacer(); Text("Uncompressed sizes · no disk extraction").foregroundStyle(.secondary) }.font(.caption)
+                    }
+                    .opacity(selected == nil ? 1 : 0)
+                    .allowsHitTesting(selected == nil)
+                    .accessibilityHidden(selected != nil)
+                } else if let error {
+                    VStack(spacing:12) {
+                        ContentUnavailableView("Unable to read archive",systemImage:"archivebox",description:Text(error))
+                        Button("Retry") { cancelled = false }
+                    }
+                } else {
+                    VStack { ProgressView("Validating archive…"); Button("Cancel") { cancelled = true }; Spacer() }
+                }
+                if let selected {
+                    ArchiveEntryPreview(url:url,entry:selected,cachedData:session?.entries[selected.path]).id(selected.path)
+                        .background(Color(nsColor:.windowBackgroundColor))
+                }
+            }
         }.padding(16).frame(minWidth:600,maxWidth:.infinity,minHeight:400,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
         .onChange(of:url) { cancelled = false }
         .task(id:url.absoluteString+String(cancelled)) {
-            listing = nil; error = nil; selected = nil; rows = []; current = ""; expanded = []; focused = nil; query = ""
+            session = nil; error = nil; selected = nil; rows = []; current = ""; expanded = []; focused = nil; query = ""
             if cancelled { error = "Archive reading cancelled"; return }
-            let worker = Task.detached(priority:.userInitiated) { try ArchiveReader.list(url) }
-            do { let value = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()}); if !Task.isCancelled { Logger(subsystem:"com.lukechen.peekkit",category:"Archive").notice("Archive ready: \(value.items.count) nodes in \(Bundle.main.bundleIdentifier ?? "unknown", privacy:.public)"); listing = value; if CommandLine.arguments.contains("--tree-demo") { tree = true; expanded = Set(value.items.filter(\.directory).map(\.path)) }; if CommandLine.arguments.contains("--directory-demo") { tree = false } } }
+            let worker = Task.detached(priority:.userInitiated) { try ArchiveReader.openSession(url) }
+            do {
+                let value = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+                if !Task.isCancelled {
+                    Logger(subsystem:"com.lukechen.peekkit",category:"Archive").notice("Archive ready: \(value.listing.items.count) nodes in \(Bundle.main.bundleIdentifier ?? "unknown", privacy:.public)")
+                    session = value
+                    if CommandLine.arguments.contains("--tree-demo") { tree = true; expanded = Set(value.listing.items.filter(\.directory).map(\.path)) }
+                    if CommandLine.arguments.contains("--directory-demo") { tree = false }
+                    if (value.listing.format == "GZip" || value.listing.format == "BZip2"), value.listing.items.count == 1, !value.listing.items[0].directory {
+                        selected = value.listing.items[0]
+                    }
+                }
+            }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
         .task(id: presentationID) {
@@ -55,60 +84,75 @@ struct ArchiveBrowser: View {
             } }
             let result = await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()}); if !Task.isCancelled { rows = result }
         }
+        .onDisappear { session = nil; rows = []; selected = nil; expanded = []; focused = nil }
     }
     private var toolbar: some View {
-HStack {
-                Button { if selected != nil { selected = nil } else { current = (current as NSString).deletingLastPathComponent } } label: { Image(systemName:"chevron.left") }.disabled(selected == nil && current.isEmpty).accessibilityLabel("Back")
+        HStack {
+            Button { if selected != nil { selected = nil } else { current = (current as NSString).deletingLastPathComponent } } label: { Image(systemName:"chevron.left") }.disabled(selected == nil && current.isEmpty).accessibilityLabel("Back")
+            if !embedded {
                 Image(systemName:"archivebox.fill").foregroundStyle(.blue)
                 Text(url.lastPathComponent).font(.headline).lineLimit(1)
-                Spacer()
-                Toggle("Tree",isOn:$tree).toggleStyle(.button)
-                Picker("Sort",selection:$sort) { ForEach(["Name","Size","Type","Modified"],id:\.self) { Text($0) } }.frame(width:125).disabled(tree).help("Field sorting is available in directory view")
             }
+            Spacer()
+            Toggle("Tree",isOn:$tree).toggleStyle(.button)
+            Picker("Sort",selection:$sort) { ForEach(["Name","Size","Type","Modified"],id:\.self) { Text($0) } }.frame(width:125).disabled(tree).help("Field sorting is available in directory view")
+        }
     }
     private var contentRows: some View {
-ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing:2) {
-                            ForEach(rows) { item in
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing:2) {
+                    ForEach(rows) { item in
+                        HStack {
+                            if tree && item.directory { Button { if !expanded.insert(item.path).inserted { expanded.remove(item.path) } } label: { Image(systemName:expanded.contains(item.path) ? "chevron.down" : "chevron.right") }.accessibilityLabel("Expand or collapse " + item.name).buttonStyle(.plain) }
+                            Button { open(item) } label: {
                                 HStack {
-                                    if tree && item.directory { Button { if !expanded.insert(item.path).inserted { expanded.remove(item.path) } } label: { Image(systemName:expanded.contains(item.path) ? "chevron.down" : "chevron.right") }.accessibilityLabel("Expand or collapse " + item.name).buttonStyle(.plain) }
-                                    Button { open(item) } label: {
-                                        HStack {
-                                            Image(systemName:item.directory ? "folder.fill" : "doc").foregroundStyle(.blue)
-                                            Text(query.isEmpty ? item.name : item.path).lineLimit(1)
-                                            Spacer()
-                                            Text(item.directory ? "Folder" : (item.name as NSString).pathExtension.uppercased()).foregroundStyle(.secondary)
-                                            Text(item.directory ? "—" : fileSize(item.size)).frame(width:90,alignment:.trailing)
-                                        }.contentShape(Rectangle())
-                                    }.buttonStyle(.plain)
-                                }.padding(.leading, tree && query.isEmpty ? CGFloat(item.path.split(separator:"/").count-1)*14 : 0).padding(7)
-                                 .background(focused == item.path ? Color.accentColor.opacity(0.15) : .clear).id(item.path)
-                            }
-                            if rows.isEmpty { Text(query.isEmpty ? "This archive directory is empty" : "No matches").foregroundStyle(.secondary).padding() }
-                        }
-                    }.focusable().focused($browserFocused).onAppear { browserFocused = true }.onMoveCommand { direction in
-                        if direction == .left {
-                            if tree, let focused { if expanded.contains(focused) { expanded.remove(focused) } else { self.focused = (focused as NSString).deletingLastPathComponent } }
-                            else { current = (current as NSString).deletingLastPathComponent }
-                            return
-                        }
-                        let index = rows.firstIndex{$0.path == focused} ?? -1
-                        if direction == .right, index >= 0 { let item = rows[index]; if tree && item.directory && !expanded.contains(item.path) { expanded.insert(item.path) } else { open(item) }; return }
-                        guard !rows.isEmpty else { return }
-                        focused = rows[max(0,min(rows.count-1,index + (direction == .up ? -1 : 1)))].path
-                    }.onKeyPress(.return) { if let item = rows.first(where:{$0.path == focused}) { open(item) }; return .handled }
-                     .onChange(of:focused) { _,value in if let value { proxy.scrollTo(value) } }
+                                    Image(systemName:item.directory ? "folder.fill" : "doc").foregroundStyle(.blue)
+                                    Text(query.isEmpty ? item.name : item.path).lineLimit(1)
+                                    Spacer()
+                                    if !tree && sort == "Modified" {
+                                        Text(item.modified?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).foregroundStyle(.secondary).frame(width:140,alignment:.trailing)
+                                    }
+                                    Text(item.directory ? "Folder" : (item.name as NSString).pathExtension.uppercased()).foregroundStyle(.secondary)
+                                    Text(item.directory ? "—" : fileSize(item.size)).monospacedDigit().frame(width:90,alignment:.trailing)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }.padding(.leading, tree && query.isEmpty ? CGFloat(item.path.split(separator:"/").count-1)*14 : 0).padding(7)
+                         .background(focused == item.path ? Color.accentColor.opacity(0.15) : .clear).id(item.path)
+                    }
+                    if rows.isEmpty { Text(query.isEmpty ? "This archive directory is empty" : "No matches").foregroundStyle(.secondary).padding() }
                 }
+            }.focusable().focused($browserFocused).onAppear { browserFocused = true }.onMoveCommand { direction in
+                if direction == .left {
+                    if tree, let focused { if expanded.contains(focused) { expanded.remove(focused) } else { self.focused = (focused as NSString).deletingLastPathComponent } }
+                    else { current = (current as NSString).deletingLastPathComponent }
+                    return
+                }
+                let index = rows.firstIndex{$0.path == focused} ?? -1
+                if direction == .right, index >= 0 { let item = rows[index]; if tree && item.directory && !expanded.contains(item.path) { expanded.insert(item.path) } else { open(item) }; return }
+                guard !rows.isEmpty else { return }
+                focused = rows[max(0,min(rows.count-1,index + (direction == .up ? -1 : 1)))].path
+            }.onKeyPress(.return) { if let item = rows.first(where:{$0.path == focused}) { open(item) }; return .handled }
+             .onChange(of:focused) { _,value in if let value { proxy.scrollTo(value) } }
+        }
     }
     private func open(_ item: ArchiveItem) {
         focused = item.path
-        if item.directory { tree = false; current = item.path; query = "" } else { selected = item }
+        if item.directory {
+            if tree {
+                if !expanded.insert(item.path).inserted { expanded.remove(item.path) }
+            } else {
+                current = item.path; query = ""
+            }
+        } else {
+            selected = item
+        }
     }
 }
 struct ArchiveEntryPreview: View {
     let url: URL
     let entry: ArchiveItem
+    var cachedData: Data? = nil
     @State private var text: String?
     @State private var image: NSImage?
     @State private var pdf: PDFDocument?
@@ -128,8 +172,9 @@ struct ArchiveEntryPreview: View {
         }.onDisappear { pdf = nil; image = nil; text = nil; rendered = nil; showSource = false }
         .task(id:entry.path) {
             let ext = (entry.path as NSString).pathExtension.lowercased()
+            let preloaded = cachedData
             let worker = Task.detached(priority:.userInitiated) { () -> (Data, CGImage?, PDFDocument?) in
-                let data = try ArchiveReader.preview(url,path:entry.path)
+                let data = try preloaded ?? ArchiveReader.preview(url,path:entry.path)
                 try Task<Never,Never>.checkCancellation()
                 if ["png","jpg","jpeg","gif","webp","tif","tiff"].contains(ext), let source = CGImageSourceCreateWithData(data as CFData,nil) {
                     let image = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:1800] as CFDictionary)

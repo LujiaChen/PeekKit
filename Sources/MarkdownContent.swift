@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
 
+private final class BundleToken {}
+
 extension PreviewViewController {
     func showError(_ error: Error) {
         let message = error.localizedDescription.replacingOccurrences(of:"&",with:"&amp;").replacingOccurrences(of:"<",with:"&lt;").replacingOccurrences(of:">",with:"&gt;")
@@ -21,10 +23,13 @@ struct MarkdownContent: NSViewControllerRepresentable {
     static func dismantleNSViewController(_ controller: PreviewViewController, coordinator: ()) { controller.cancelPreparation() }
 }
 
+private struct RenderedMarkdownBox: @unchecked Sendable {
+    let source: String
+    let attributed: NSAttributedString
+}
 
 struct NativeMarkdownContent: View {
     let url: URL
-    @Environment(\.colorScheme) private var colorScheme
     @State private var source: String?
     @State private var rendered: NSAttributedString?
     @State private var error: String?
@@ -37,25 +42,303 @@ struct NativeMarkdownContent: View {
                 NativeMarkdownText(content: showSource ? NSAttributedString(string:source,attributes:[.font:NSFont.monospacedSystemFont(ofSize:13,weight:.regular),.foregroundColor:NSColor.labelColor]) : rendered)
             } else if let error { ContentUnavailableView("Unable to preview Markdown",systemImage:"doc.badge.ellipsis",description:Text(error)) }
             else { Spacer(); ProgressView("Rendering Markdown…"); Spacer() }
-        }.task(id: url.path + "|" + String(describing: colorScheme)) {
+        }.task(id: url.path) {
             source = nil; rendered = nil; error = nil
-            let worker = Task.detached(priority: .userInitiated) { () -> (String, String?) in
-                let text = try MarkdownDocument.read(url)
-                return (text, text.utf8.count <= 128_000 ? try MarkdownDocument.renderBody(source: text, bundle: Bundle(for: PreviewViewController.self)) : nil)
+            let targetURL = url
+            let worker = Task.detached(priority: .userInitiated) { () -> RenderedMarkdownBox in
+                let text = try MarkdownDocument.read(targetURL)
+                if text.utf8.count > 128_000 {
+                    return RenderedMarkdownBox(
+                        source: text,
+                        attributed: NSAttributedString(string: "Formatted preview limited to 128 KB. Use Source for this document.", attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 15)])
+                    )
+                }
+                return RenderedMarkdownBox(source: text, attributed: try nativeMarkdown(text))
             }
             do {
-                let (text, body) = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 guard !Task.isCancelled else { return }
-                if body == nil { rendered = NSAttributedString(string: "Formatted preview limited to 128 KB. Use Source for this document.", attributes: [.foregroundColor: NSColor.labelColor]); source = text }
-                else { rendered = try nativeMarkdownBody(body!); source = text }
+                rendered = result.attributed; source = result.source
             }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
 }
+
 func nativeMarkdown(_ source: String) throws -> NSAttributedString {
-    return try nativeMarkdownBody(MarkdownDocument.renderBody(source: source, bundle: Bundle(for: PreviewViewController.self)))
+    let tokens = try MarkdownDocument.lexTokens(source: source, bundle: Bundle(for: BundleToken.self))
+    return renderNativeTokens(tokens)
 }
+
+private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString {
+    let output = NSMutableAttributedString()
+    let baseFont = NSFont.systemFont(ofSize: 15)
+    let monoFont = NSFont(name: "Menlo", size: 13) ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+
+    func paragraphStyle(spacingBefore: CGFloat = 0, spacingAfter: CGFloat = 10, headIndent: CGFloat = 0, firstLineIndent: CGFloat = 0, lineHeightMultiple: CGFloat = 1.35) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = spacingBefore
+        style.paragraphSpacing = spacingAfter
+        style.headIndent = headIndent
+        style.firstLineHeadIndent = firstLineIndent
+        style.lineHeightMultiple = lineHeightMultiple
+        return style
+    }
+
+    func font(from base: NSFont, bold: Bool, italic: Bool) -> NSFont {
+        var traits: NSFontDescriptor.SymbolicTraits = []
+        if bold { traits.insert(.bold) }
+        if italic { traits.insert(.italic) }
+        if traits.isEmpty { return base }
+        let descriptor = base.fontDescriptor.withSymbolicTraits(traits)
+        return NSFont(descriptor: descriptor, size: base.pointSize) ?? base
+    }
+
+    func appendInline(_ tokens: [[String: Any]], to target: NSMutableAttributedString, baseFont: NSFont, bold: Bool = false, italic: Bool = false, strike: Bool = false, color: NSColor = .labelColor) {
+        for token in tokens {
+            let type = token["type"] as? String ?? ""
+            switch type {
+            case "text", "escape":
+                if let nested = token["tokens"] as? [[String: Any]] {
+                    appendInline(nested, to: target, baseFont: baseFont, bold: bold, italic: italic, strike: strike, color: color)
+                } else if let text = token["text"] as? String {
+                    var attrs: [NSAttributedString.Key: Any] = [.font: font(from: baseFont, bold: bold, italic: italic), .foregroundColor: color]
+                    if strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+                    target.append(NSAttributedString(string: text, attributes: attrs))
+                }
+            case "strong":
+                if let nested = token["tokens"] as? [[String: Any]] {
+                    appendInline(nested, to: target, baseFont: baseFont, bold: true, italic: italic, strike: strike, color: color)
+                }
+            case "em":
+                if let nested = token["tokens"] as? [[String: Any]] {
+                    appendInline(nested, to: target, baseFont: baseFont, bold: bold, italic: true, strike: strike, color: color)
+                }
+            case "del":
+                if let nested = token["tokens"] as? [[String: Any]] {
+                    appendInline(nested, to: target, baseFont: baseFont, bold: bold, italic: italic, strike: true, color: color)
+                }
+            case "codespan":
+                let text = token["text"] as? String ?? ""
+                let codeSize = max(12, baseFont.pointSize - 2)
+                let codeFont = NSFont(name: "Menlo", size: codeSize) ?? NSFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
+                target.append(NSAttributedString(string: text, attributes: [
+                    .font: codeFont,
+                    .foregroundColor: color,
+                    .backgroundColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.3)
+                ]))
+            case "link":
+                let href = token["href"] as? String ?? ""
+                let allowed = href.range(of: #"^(https?:|mailto:)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                let nested = token["tokens"] as? [[String: Any]] ?? []
+                if allowed, let url = URL(string: href) {
+                    let linkText = NSMutableAttributedString()
+                    appendInline(nested, to: linkText, baseFont: baseFont, bold: bold, italic: italic, strike: strike, color: .linkColor)
+                    linkText.addAttribute(.link, value: url, range: NSRange(location: 0, length: linkText.length))
+                    linkText.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: linkText.length))
+                    target.append(linkText)
+                } else {
+                    appendInline(nested, to: target, baseFont: baseFont, bold: bold, italic: italic, strike: strike, color: color)
+                }
+            case "image":
+                let alt = (token["text"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Image"
+                target.append(NSAttributedString(string: "▧ \(alt) · image not loaded", attributes: [
+                    .font: font(from: baseFont, bold: false, italic: true),
+                    .foregroundColor: NSColor.secondaryLabelColor
+                ]))
+            case "br":
+                target.append(NSAttributedString(string: "\n"))
+            case "html":
+                if let text = token["text"] as? String {
+                    target.append(NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: NSColor.secondaryLabelColor]))
+                }
+            default:
+                if let text = token["text"] as? String {
+                    target.append(NSAttributedString(string: text, attributes: [.font: font(from: baseFont, bold: bold, italic: italic), .foregroundColor: color]))
+                }
+            }
+        }
+    }
+
+    func highlightCode(_ source: String, language: String) -> NSAttributedString {
+        let lang = language.split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased() } ?? ""
+        let supported: Set<String> = ["swift","javascript","js","typescript","ts","json","python","py","bash","sh","shell","c","cpp","css"]
+        let blockStyle = paragraphStyle(spacingBefore: 4, spacingAfter: 12, headIndent: 10, firstLineIndent: 10, lineHeightMultiple: 1.25)
+        let bg = NSColor.quaternaryLabelColor.withAlphaComponent(0.22)
+        if source.count > 65536 || !supported.contains(lang) {
+            return NSAttributedString(string: source + "\n", attributes: [.font: monoFont, .foregroundColor: NSColor.labelColor, .backgroundColor: bg, .paragraphStyle: blockStyle])
+        }
+        let keywords: Set<String> = ["let","var","func","return","import","class","struct","enum","protocol","extension","if","else","guard","switch","case","default","for","while","in","try","catch","throw","throws","async","await","actor","public","private","static","final","true","false","nil","null","const","function","new","typeof","export","from","def","lambda","with","as","pass","None","True","False","int","void","auto","include"]
+        let kwColor = NSColor(srgbRed: 0.60, green: 0.33, blue: 0.73, alpha: 1)
+        let strColor = NSColor(srgbRed: 0.20, green: 0.53, blue: 0.29, alpha: 1)
+        let cmtColor = NSColor.secondaryLabelColor
+        let numColor = NSColor(srgbRed: 0.70, green: 0.47, blue: 0.13, alpha: 1)
+        let result = NSMutableAttributedString()
+        let chars = Array(source)
+        var i = 0
+        while i < chars.count {
+            let begin = i
+            let ch = chars[i]
+            var color: NSColor = .labelColor
+            if ch == "\"" || ch == "'" {
+                color = strColor; i += 1
+                while i < chars.count {
+                    if chars[i] == "\\" { i = min(i + 2, chars.count); continue }
+                    let cur = chars[i]; i += 1
+                    if cur == ch { break }
+                }
+            } else if (i + 1 < chars.count && ch == "/" && chars[i + 1] == "/") || (ch == "#" && ["python","py","bash","sh","shell"].contains(lang)) {
+                color = cmtColor
+                while i < chars.count && chars[i] != "\n" { i += 1 }
+            } else if i + 1 < chars.count && ch == "/" && chars[i + 1] == "*" {
+                color = cmtColor; i += 2
+                while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
+                i = min(chars.count, i + 2)
+            } else if ch.isASCII && (ch.isLetter || ch == "_" || ch == "$") {
+                i += 1
+                while i < chars.count && chars[i].isASCII && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "$") { i += 1 }
+                if keywords.contains(String(chars[begin..<i])) { color = kwColor }
+            } else if ch.isASCII && ch.isNumber {
+                color = numColor; i += 1
+                while i < chars.count && (chars[i].isNumber || chars[i] == "." || chars[i] == "_" || chars[i] == "x" || chars[i] == "X" || ("a"..."f").contains(chars[i]) || ("A"..."F").contains(chars[i])) { i += 1 }
+            } else {
+                i += 1
+            }
+            result.append(NSAttributedString(string: String(chars[begin..<i]), attributes: [.font: monoFont, .foregroundColor: color, .backgroundColor: bg, .paragraphStyle: blockStyle]))
+        }
+        result.append(NSAttributedString(string: "\n", attributes: [.font: monoFont, .paragraphStyle: blockStyle]))
+        return result
+    }
+
+    func appendBlocks(_ blocks: [[String: Any]], indent: CGFloat = 0, quoteColor: NSColor = .labelColor) {
+        for token in blocks {
+            let type = token["type"] as? String ?? ""
+            switch type {
+            case "space":
+                continue
+            case "heading":
+                let depth = max(1, min(6, token["depth"] as? Int ?? 1))
+                let sizes: [CGFloat] = [24, 20, 17, 15, 14, 13]
+                let headingFont = NSFont.systemFont(ofSize: sizes[depth - 1], weight: .bold)
+                let p = paragraphStyle(spacingBefore: output.length == 0 ? 0 : 14, spacingAfter: 6, headIndent: indent, firstLineIndent: indent)
+                let line = NSMutableAttributedString()
+                if let inline = token["tokens"] as? [[String: Any]] {
+                    appendInline(inline, to: line, baseFont: headingFont, bold: true, color: quoteColor)
+                } else if let text = token["text"] as? String {
+                    line.append(NSAttributedString(string: text, attributes: [.font: headingFont, .foregroundColor: quoteColor]))
+                }
+                line.append(NSAttributedString(string: "\n"))
+                line.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: line.length))
+                output.append(line)
+            case "paragraph", "text":
+                let p = paragraphStyle(spacingAfter: 10, headIndent: indent, firstLineIndent: indent)
+                let line = NSMutableAttributedString()
+                if let inline = token["tokens"] as? [[String: Any]] {
+                    appendInline(inline, to: line, baseFont: baseFont, color: quoteColor)
+                } else if let text = token["text"] as? String {
+                    line.append(NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: quoteColor]))
+                }
+                line.append(NSAttributedString(string: "\n"))
+                line.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: line.length))
+                output.append(line)
+            case "code":
+                let text = token["text"] as? String ?? ""
+                let lang = token["lang"] as? String ?? ""
+                output.append(highlightCode(text, language: lang))
+            case "blockquote":
+                if let nested = token["tokens"] as? [[String: Any]] {
+                    appendBlocks(nested, indent: indent + 18, quoteColor: .secondaryLabelColor)
+                }
+            case "list":
+                let ordered = token["ordered"] as? Bool ?? false
+                var number = token["start"] as? Int ?? 1
+                let items = token["items"] as? [[String: Any]] ?? []
+                for item in items {
+                    let isTask = item["task"] as? Bool ?? false
+                    let checked = item["checked"] as? Bool ?? false
+                    let marker = isTask ? (checked ? "☑ " : "☐ ") : (ordered ? "\(number). " : "• ")
+                    number += 1
+                    let itemIndent = indent + 18
+                    let p = paragraphStyle(spacingAfter: 4, headIndent: itemIndent, firstLineIndent: indent)
+                    let line = NSMutableAttributedString(string: marker, attributes: [.font: baseFont, .foregroundColor: quoteColor])
+                    let subTokens = item["tokens"] as? [[String: Any]] ?? []
+                    var nestedLists: [[String: Any]] = []
+                    for sub in subTokens {
+                        let subType = sub["type"] as? String ?? ""
+                        if subType == "list" { nestedLists.append(sub) }
+                        else if let inline = sub["tokens"] as? [[String: Any]] {
+                            appendInline(inline, to: line, baseFont: baseFont, color: quoteColor)
+                        } else if let text = sub["text"] as? String {
+                            line.append(NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: quoteColor]))
+                        }
+                    }
+                    line.append(NSAttributedString(string: "\n"))
+                    line.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: line.length))
+                    output.append(line)
+                    if !nestedLists.isEmpty { appendBlocks(nestedLists, indent: itemIndent, quoteColor: quoteColor) }
+                }
+            case "table":
+                let header = token["header"] as? [[String: Any]] ?? []
+                let rows = token["rows"] as? [[[String: Any]]] ?? []
+                let colCount = max(1, header.count)
+                let table = NSTextTable()
+                table.numberOfColumns = colCount
+                table.collapsesBorders = true
+                table.hidesEmptyCells = false
+                table.layoutAlgorithm = .fixedLayoutAlgorithm
+                table.setContentWidth(100, type: .percentageValueType)
+                let allRows = (header.isEmpty ? [] : [header]) + rows
+                for (rowIndex, rowCells) in allRows.enumerated() {
+                    let isHeader = !header.isEmpty && rowIndex == 0
+                    for colIndex in 0..<colCount {
+                        let block = NSTextTableBlock(table: table, startingRow: rowIndex, rowSpan: 1, startingColumn: colIndex, columnSpan: 1)
+                        block.setContentWidth(100 / CGFloat(colCount), type: .percentageValueType)
+                        block.setWidth(0, type: .absoluteValueType, for: .margin)
+                        block.setWidth(0.5, type: .absoluteValueType, for: .border)
+                        block.setWidth(6, type: .absoluteValueType, for: .padding)
+                        block.setBorderColor(.separatorColor)
+                        block.setValue(96, type: .absoluteValueType, for: .minimumWidth)
+                        if isHeader { block.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.18) }
+                        let cellStyle = NSMutableParagraphStyle()
+                        cellStyle.textBlocks = [block]
+                        cellStyle.paragraphSpacing = 0
+                        cellStyle.paragraphSpacingBefore = 0
+                        let cellStr = NSMutableAttributedString()
+                        if colIndex < rowCells.count {
+                            let cellToken = rowCells[colIndex]
+                            if let inline = cellToken["tokens"] as? [[String: Any]] {
+                                appendInline(inline, to: cellStr, baseFont: baseFont, bold: isHeader, color: quoteColor)
+                            } else if let text = cellToken["text"] as? String {
+                                cellStr.append(NSAttributedString(string: text, attributes: [.font: font(from: baseFont, bold: isHeader, italic: false), .foregroundColor: quoteColor]))
+                            }
+                        }
+                        cellStr.append(NSAttributedString(string: "\n"))
+                        cellStr.addAttribute(.paragraphStyle, value: cellStyle, range: NSRange(location: 0, length: cellStr.length))
+                        output.append(cellStr)
+                    }
+                }
+                output.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: paragraphStyle(spacingAfter: 6)]))
+            case "hr":
+                let p = paragraphStyle(spacingBefore: 6, spacingAfter: 10, headIndent: indent, firstLineIndent: indent)
+                output.append(NSAttributedString(string: "────────────────────────────────\n", attributes: [.font: baseFont, .foregroundColor: NSColor.separatorColor, .paragraphStyle: p]))
+            case "html":
+                if let text = token["text"] as? String {
+                    let p = paragraphStyle(spacingAfter: 8, headIndent: indent, firstLineIndent: indent)
+                    output.append(NSAttributedString(string: text + "\n", attributes: [.font: monoFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: p]))
+                }
+            default:
+                if let text = token["text"] as? String, !text.isEmpty {
+                    let p = paragraphStyle(spacingAfter: 8, headIndent: indent, firstLineIndent: indent)
+                    output.append(NSAttributedString(string: text + "\n", attributes: [.font: baseFont, .foregroundColor: quoteColor, .paragraphStyle: p]))
+                }
+            }
+        }
+    }
+
+    appendBlocks(tokens)
+    return output
+}
+
 func nativeMarkdownBody(_ original: String) throws -> NSAttributedString {
     var body = original
     // Native attributed text cannot resolve HTML fragment targets; avoid presenting a dead TOC.

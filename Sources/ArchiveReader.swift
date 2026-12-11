@@ -145,15 +145,23 @@ enum ArchiveReader {
         for index in spans.indices { guard spans[index].1 <= (index+1 < spans.count ? spans[index+1].0 : end-length) else { throw failure("Overlapping ZIP entries") } }
         guard offset == end else { throw failure("Invalid ZIP directory length") }
     }
-    static func list(_ url: URL) throws -> ArchiveListing { try process(url, selected:nil).0 }
+    struct ArchiveSession: Sendable {
+        let listing: ArchiveListing
+        let entries: [String: Data]
+    }
+    static func list(_ url: URL) throws -> ArchiveListing { try process(url, selected: nil, collectAll: false).0 }
+    static func openSession(_ url: URL) throws -> ArchiveSession {
+        let result = try process(url, selected: nil, collectAll: true)
+        return ArchiveSession(listing: result.0, entries: result.2)
+    }
     static func preview(_ url: URL, path: String) throws -> Data {
-        let result = try process(url, selected:path)
+        let result = try process(url, selected: path, collectAll: false)
         guard let data = result.1 else { throw failure("Archive entry no longer exists") }
         return data
     }
-    // Contents are streamed for integrity/resource checks; only the selected entry is retained.
+    // Contents are streamed for integrity/resource checks; only the selected entry (or session cache) is retained.
     // No disk extraction, archive path is never used as a filesystem path.
-    private static func process(_ url: URL, selected: String?) throws -> (ArchiveListing, Data?) {
+    private static func process(_ url: URL, selected: String?, collectAll: Bool) throws -> (ArchiveListing, Data?, [String: Data]) {
         let source = try LocalFilePolicy.read(url, maximum:maximumInput+1)
         guard source.count <= maximumInput else { throw failure("Archive exceeds 64 MiB input limit") }
         let started = ProcessInfo.processInfo.systemUptime
@@ -161,9 +169,25 @@ enum ArchiveReader {
             try Task<Never,Never>.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime-started < 10 else { throw failure("Archive processing exceeded 10 seconds") }
         }
-        if source.starts(with: SevenZipReader.signature) { return try SevenZipReader.process(source, selected:selected, checkpoint:checkpoint) }
+        if source.starts(with: SevenZipReader.signature) { return try SevenZipReader.process(source, selected:selected, collectAll: collectAll, checkpoint:checkpoint) }
+        let isGzip = source.starts(with:[0x1f,0x8b])
+        let isBzip2 = source.starts(with:[0x42,0x5a,0x68])
         let input = try unpack(source,checkpoint:checkpoint)
-        if input.starts(with:[0x50,0x4b]) { try validateZip(input) } else { try validateTar(input,checkpoint:checkpoint) }
+        if input.starts(with:[0x50,0x4b]) { try validateZip(input) }
+        else {
+            do { try validateTar(input,checkpoint:checkpoint) }
+            catch {
+                let ext = url.pathExtension.lowercased()
+                let nameLower = url.lastPathComponent.lowercased()
+                let isSingleCompressedFile = (isGzip || isBzip2) && (ext == "gz" || ext == "bz2") && !nameLower.hasSuffix(".tar.gz") && !nameLower.hasSuffix(".tar.bz2")
+                guard isSingleCompressedFile, input.count <= maximumEntry else { throw error }
+                let rawName = url.deletingPathExtension().lastPathComponent
+                let safeName = (try? safePath(rawName)).flatMap({ $0.isEmpty ? nil : $0 }) ?? "content"
+                let item = ArchiveItem(path: safeName, directory: false, size: Int64(input.count), modified: nil)
+                let listing = ArchiveListing(items: [item], compressedBytes: source.count, format: isGzip ? "GZip" : "BZip2")
+                return (listing, selected == safeName ? input : nil, collectAll ? [safeName: input] : [:])
+            }
+        }
         return try input.withUnsafeBytes { raw in
             guard let a = archive_read_new() else { throw failure("Archive reader unavailable") }
             defer { archive_read_free(a) }
@@ -175,6 +199,7 @@ enum ArchiveReader {
             try checked(archive_read_open_memory(a, raw.baseAddress, raw.count))
             var items: [String:ArchiveItem] = [:]; var explicit: Set<String> = []
             var count = 0; var total = 0; var namesBytes = 0; var output: Data?
+            var collected: [String: Data] = [:]
             var entry: OpaquePointer?
             var buffer = [UInt8](repeating:0,count:64*1024)
             while true {
@@ -206,6 +231,7 @@ enum ArchiveReader {
                     items[path] = ArchiveItem(path:path,directory:mode == S_IFDIR,size:size,modified:archive_entry_mtime_is_set(entry) != 0 ? Date(timeIntervalSince1970:Double(archive_entry_mtime(entry))) : nil)
                     guard items.count <= 20_000 else { throw failure("Archive hierarchy exceeds 20,000 nodes") }
                 }
+                let shouldBuffer = (path == selected) || (collectAll && mode == S_IFREG && !path.isEmpty)
                 var decoded = 0; var bytes = Data()
                 while true {
                     try checkpoint()
@@ -214,12 +240,13 @@ enum ArchiveReader {
                     if read == 0 { break }
                     decoded += read; total += read
                     guard decoded <= maximumEntry, total <= maximumDecoded, decoded <= size else { throw failure("Archive decompression limit exceeded") }
-                    if path == selected { bytes.append(contentsOf:buffer.prefix(read)) }
+                    if shouldBuffer { bytes.append(contentsOf:buffer.prefix(read)) }
                 }
                 guard mode != S_IFREG || decoded == size else { throw failure("Truncated archive entry") }
                 if path == selected { output = bytes }
+                if collectAll && mode == S_IFREG && !path.isEmpty { collected[path] = bytes }
             }
-            return (ArchiveListing(items:Array(items.values),compressedBytes:source.count,format:archive_format_name(a).map{String(cString:$0)} ?? "Archive"), output)
+            return (ArchiveListing(items:Array(items.values),compressedBytes:source.count,format:archive_format_name(a).map{String(cString:$0)} ?? "Archive"), output, collected)
         }
     }
 }

@@ -9,7 +9,8 @@ final class PreviewController: NSViewController, QLPreviewingController {
     private var folderModel: FolderModel?
     override func loadView() { view = NSView(frame: NSRect(x: 0,y: 0,width: 880,height: 600)) }
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
-        folderModel?.dispose()
+        folderModel?.unload()
+        folderModel = nil
         children.forEach { $0.view.removeFromSuperview(); $0.removeFromParent() }
         if accessActive, let scopedURL { scopedURL.stopAccessingSecurityScopedResource() }
         scopedURL = url; accessActive = url.startAccessingSecurityScopedResource()
@@ -31,7 +32,10 @@ final class PreviewController: NSViewController, QLPreviewingController {
         super.viewWillAppear()
     }
     override func viewWillDisappear() {
-        folderModel?.dispose()
+        folderModel?.unload()
+        folderModel = nil
+        children.forEach { $0.view.removeFromSuperview(); $0.removeFromParent() }
+        ThumbnailStore.shared.cache.removeAllObjects()
         if accessActive, let scopedURL { scopedURL.stopAccessingSecurityScopedResource(); accessActive = false }
         super.viewWillDisappear()
     }

@@ -44,7 +44,9 @@ struct TreeRow: Identifiable { var id: URL { entry.url }; let entry: FolderEntry
     private func present() {
         presentation?.cancel()
         let id = UUID(); presentationID = id
-        let input = entries; let sort = sort; let query = query; let hiddenChildren = children; let expanded = expanded
+        let input = entries
+        if input.isEmpty { visible = []; treeRows = []; return }
+        let sort = sort; let query = query; let hiddenChildren = children; let expanded = expanded
         presentation = Task { [weak self] in
             let worker = Task.detached(priority: .userInitiated) { () -> ([FolderEntry], [TreeRow]) in
                 let sorted = FolderOrdering.sorted(input, by: sort)
@@ -125,6 +127,13 @@ struct TreeRow: Identifiable { var id: URL { entry.url }; let entry: FolderEntry
         treeTasks.values.forEach { $0.cancel() }; treeWorkers.values.forEach { $0.cancel() }
         treeTasks = [:]; treeWorkers = [:]; treeRequests = [:]
         analysis.cancel()
+    }
+    func unload() {
+        dispose()
+        entries = []; visible = []; treeRows = []
+        children = [:]; expanded = []; treeMessages = [:]
+        selected = nil; focused = nil
+        analysis.unload()
     }
     func previewAnalyzedFile(_ url: URL) {
         guard url.path.hasPrefix(current.path == "/" ? "/" : current.path + "/") else { return }

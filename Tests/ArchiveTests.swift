@@ -52,6 +52,14 @@ import Darwin
         let repeatedStart = ProcessInfo.processInfo.systemUptime
         for _ in 0..<20 { _ = try ArchiveReader.preview(root.appendingPathComponent("valid.zip"),path:"nested/你好.txt") }
         let repeatedSeconds = ProcessInfo.processInfo.systemUptime-repeatedStart
+        let session = try ArchiveReader.openSession(root.appendingPathComponent("solid.7z"))
+        check("archiveSessionCachesSolid7z", session.entries["nested/你好.txt"] == Data("hello".utf8))
+        for (fileName, expectedContent, expectedEntry) in [("app.log.gz", "log line 1\n", "app.log"), ("dump.sql.bz2", "SELECT 1;\n", "dump.sql")] {
+            let singleURL = root.appendingPathComponent(fileName)
+            let singleListing = try ArchiveReader.list(singleURL)
+            check(fileName+"SingleFileListing", singleListing.items.count == 1 && singleListing.items[0].path == expectedEntry)
+            check(fileName+"SingleFilePreview", try ArchiveReader.preview(singleURL, path: expectedEntry) == Data(expectedContent.utf8))
+        }
         let active = Task.detached { try ArchiveReader.list(root.appendingPathComponent("large.tar")) }
         try await Task.sleep(nanoseconds:1_000_000)
         let cancelStart = ProcessInfo.processInfo.systemUptime; active.cancel()

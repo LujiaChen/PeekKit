@@ -3,6 +3,26 @@ import JavaScriptCore
 
 enum MarkdownDocument {
     static let maximumBytes = 8 * 1024 * 1024
+    private static let contextLock = NSLock()
+    private static var cachedContexts: [URL: JSContext] = [:]
+
+    private static func sharedContext(for bundle: Bundle) throws -> JSContext {
+        if let existing = cachedContexts[bundle.bundleURL] { return existing }
+        guard let library = bundle.url(forResource: "marked", withExtension: "js"),
+              let highlighter = bundle.url(forResource: "code-highlight", withExtension: "js"),
+              let renderer = bundle.url(forResource: "static-renderer", withExtension: "js"),
+              let context = JSContext() else { throw NSError(domain: "PeekKit", code: 6) }
+        var scriptError: String?
+        context.exceptionHandler = { _, exception in scriptError = exception?.toString() }
+        context.evaluateScript(try String(contentsOf: library, encoding: .utf8))
+        context.evaluateScript(try String(contentsOf: highlighter, encoding: .utf8))
+        context.evaluateScript(try String(contentsOf: renderer, encoding: .utf8))
+        if let scriptError {
+            throw NSError(domain: "PeekKit", code: 7, userInfo: [NSLocalizedDescriptionKey: scriptError])
+        }
+        cachedContexts[bundle.bundleURL] = context
+        return context
+    }
 
     static func read(_ url: URL) throws -> String {
         let access = url.startAccessingSecurityScopedResource()
@@ -37,20 +57,38 @@ enum MarkdownDocument {
 
     static func renderBody(source: String, bundle: Bundle) throws -> String {
         try Task<Never, Never>.checkCancellation()
-        guard let library = bundle.url(forResource: "marked", withExtension: "js"),
-              let highlighter = bundle.url(forResource: "code-highlight", withExtension: "js"),
-              let renderer = bundle.url(forResource: "static-renderer", withExtension: "js"),
-              let context = JSContext() else { throw NSError(domain: "PeekKit", code: 6) }
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        let context = try sharedContext(for: bundle)
         var scriptError: String?
+        let previousHandler = context.exceptionHandler
         context.exceptionHandler = { _, exception in scriptError = exception?.toString() }
-        context.evaluateScript(try String(contentsOf: library, encoding: .utf8))
-        context.evaluateScript(try String(contentsOf: highlighter, encoding: .utf8))
-        context.evaluateScript(try String(contentsOf: renderer, encoding: .utf8))
+        defer { context.exceptionHandler = previousHandler }
         guard let body = context.objectForKeyedSubscript("renderMarkdownSafely")?.call(withArguments: [source])?.toString(), scriptError == nil else {
             throw NSError(domain: "PeekKit", code: 7, userInfo: [NSLocalizedDescriptionKey: scriptError ?? "Could not render Markdown"])
         }
         return body
     }
+
+    static func lexTokens(source: String, bundle: Bundle) throws -> [[String: Any]] {
+        try Task<Never, Never>.checkCancellation()
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        let context = try sharedContext(for: bundle)
+        var scriptError: String?
+        let previousHandler = context.exceptionHandler
+        context.exceptionHandler = { _, exception in scriptError = exception?.toString() }
+        defer { context.exceptionHandler = previousHandler }
+        guard let marked = context.objectForKeyedSubscript("marked"),
+              let lexer = marked.objectForKeyedSubscript("lexer"),
+              let result = lexer.call(withArguments: [source, ["gfm": true]]),
+              scriptError == nil,
+              let tokens = result.toArray() as? [[String: Any]] else {
+            throw NSError(domain: "PeekKit", code: 7, userInfo: [NSLocalizedDescriptionKey: scriptError ?? "Could not parse Markdown"])
+        }
+        return tokens
+    }
+
     static func quickLookHTML(source: String, bundle: Bundle) throws -> String {
         let body = try renderBody(source: source, bundle: bundle)
         guard let stylesheet = bundle.url(forResource: "preview", withExtension: "css") else { throw CocoaError(.fileNoSuchFile) }
