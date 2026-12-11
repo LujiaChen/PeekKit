@@ -6,16 +6,16 @@
 
 在 Finder 快速查看（Quick Look）中直接浏览文件夹、分析磁盘占用、透视压缩包并阅读 Markdown 与大体积 PDF。
 
-[[https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?logo=apple]](docs/INSTALL.md)
-[[https://img.shields.io/badge/Swift-SwiftUI%20%2F%20AppKit-F05138?logo=swift&logoColor=white]](docs/BUILDING.md)
-[[https://img.shields.io/github/v/release/LujiaChen/PeekKit]](https://github.com/LujiaChen/PeekKit/releases/latest)
-[[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE)
+[![Platform](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?logo=apple)](docs/INSTALL.md)
+[![Swift](https://img.shields.io/badge/Swift-SwiftUI%20%2F%20AppKit-F05138?logo=swift&logoColor=white)](docs/BUILDING.md)
+[![Release](https://img.shields.io/github/v/release/LujiaChen/PeekKit)](https://github.com/LujiaChen/PeekKit/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [最新版本下载](https://github.com/LujiaChen/PeekKit/releases/latest) · [安装说明](docs/INSTALL.md) · [更新日志](CHANGELOG.md)
 
 </div>
 
-[docs/images/folder-analysis.jpg]
+![PeekKit 文件夹分析](docs/images/folder-analysis.jpg)
 
 ## 核心功能
 
@@ -29,7 +29,7 @@
 
 | Finder 中的 7z 目录树 | Markdown 预览 |
 | --- | --- |
-| [docs/images/1.3.1/finder-7z-tree.png] | [docs/images/markdown-preview.jpg] |
+| ![Finder 中的 7z 目录树](docs/images/1.3.1/finder-7z-tree.png) | ![Markdown 预览](docs/images/markdown-preview.jpg) |
 
 ## 安装
 
@@ -54,7 +54,7 @@ bash ./install-app.sh --allow-quarantine-removal
 需要完整 Xcode（无需付费开发者账号或下载第三方包依赖）：
 
 ```sh
-git clone [https://github.com/LujiaChen/PeekKit.git](https://github.com/LujiaChen/PeekKit.git)
+git clone https://github.com/LujiaChen/PeekKit.git
 cd PeekKit
 ./build.sh
 ```

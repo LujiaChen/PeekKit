@@ -6,16 +6,16 @@
 
 Browse folders, analyze disk usage, inspect archives, and read Markdown & large PDFs right inside Finder Quick Look.
 
-[[https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?logo=apple]](docs/INSTALL.md)
-[[https://img.shields.io/badge/Swift-SwiftUI%20%2F%20AppKit-F05138?logo=swift&logoColor=white]](docs/BUILDING.md)
-[[https://img.shields.io/github/v/release/LujiaChen/PeekKit]](https://github.com/LujiaChen/PeekKit/releases/latest)
-[[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE)
+[![Platform](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?logo=apple)](docs/INSTALL.md)
+[![Swift](https://img.shields.io/badge/Swift-SwiftUI%20%2F%20AppKit-F05138?logo=swift&logoColor=white)](docs/BUILDING.md)
+[![Release](https://img.shields.io/github/v/release/LujiaChen/PeekKit)](https://github.com/LujiaChen/PeekKit/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [简体中文](README.zh-CN.md) · [Latest Release](https://github.com/LujiaChen/PeekKit/releases/latest) · [Installation](docs/INSTALL.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
-[docs/images/folder-analysis.jpg]
+![PeekKit recursive folder analysis](docs/images/folder-analysis.jpg)
 
 ## Features
 
@@ -29,7 +29,7 @@ Browse folders, analyze disk usage, inspect archives, and read Markdown & large 
 
 | 7z archive tree in Finder | Markdown preview |
 | --- | --- |
-| [docs/images/1.3.1/finder-7z-tree.png] | [docs/images/markdown-preview.jpg] |
+| ![7z tree in Finder](docs/images/1.3.1/finder-7z-tree.png) | ![Markdown preview in PeekKit](docs/images/markdown-preview.jpg) |
 
 ## Installation
 
@@ -54,7 +54,7 @@ bash ./install-app.sh --allow-quarantine-removal
 Requires Xcode (no Apple Developer account or external package downloads needed):
 
 ```sh
-git clone [https://github.com/LujiaChen/PeekKit.git](https://github.com/LujiaChen/PeekKit.git)
+git clone https://github.com/LujiaChen/PeekKit.git
 cd PeekKit
 ./build.sh
 ```
