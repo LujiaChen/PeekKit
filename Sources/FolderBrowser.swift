@@ -147,7 +147,7 @@ struct FolderBrowser: View {
         }
         .frame(minWidth: 600, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(Button("Find") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden())
+        .background(Button("Find") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).disabled(model.selected != nil).hidden())
         .task { model.load() }
         .onChange(of: model.showHidden) { model.load() }
         .onDisappear { model.dispose() }
@@ -245,7 +245,8 @@ struct FileDetail: View {
     let entry: FolderEntry
     @State private var showingInspector = false
     @State private var markdown = false
-    @State private var text: String?
+    @State private var text: CodeDocument?
+    @State private var failure: String?
     @State private var image: NSImage?
     @State private var pdf: FileBackedPDF?
     @State private var ready = false
@@ -268,13 +269,14 @@ struct FileDetail: View {
             }
             else if let image { GeometryReader { geo in Image(nsImage: image).resizable().scaledToFit().frame(width: geo.size.width,height: geo.size.height) }.padding(16) }
             else if let pdf { PDFContent(document: pdf.document, source: pdf) }
-            else if let text { ScrollView([.vertical,.horizontal]) { Text(text).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity,alignment: .topLeading).padding(20) } }
+            else if let text { CodeView(document: text) }
+            else if let failure { ContentUnavailableView("Unable to preview this file", systemImage: "doc.badge.ellipsis", description: Text(failure)) }
             else if !ready { Spacer(); ProgressView(); Spacer() }
             else { Spacer(); FileThumbnail(entry: entry, side: 100); Text("\(entry.kind)").foregroundStyle(.secondary); Text("Use Finder to open this file in its app.").font(.caption).foregroundStyle(.secondary); Spacer() }
         }.sheet(isPresented: $showingInspector) { FileInspectorView(url: entry.url) }
-        .onDisappear { pdf = nil; image = nil; text = nil; markdown = false; ready = false }
+        .onDisappear { pdf = nil; image = nil; text = nil; failure = nil; markdown = false; ready = false }
         .task(id: entry.url) {
-            markdown = false; text = nil; image = nil; pdf = nil; ready = false
+            markdown = false; text = nil; failure = nil; image = nil; pdf = nil; ready = false
             defer { ready = true }
             if ArchiveReader.recognizes(entry.url) { return }
             let url = entry.url
@@ -289,7 +291,7 @@ struct FileDetail: View {
                 case .text(let value): text = value
                 case .unsupported: break
                 }
-            } catch { if !Task.isCancelled { text = "Unable to preview this file: " + error.localizedDescription } }
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
 }

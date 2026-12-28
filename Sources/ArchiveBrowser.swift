@@ -163,11 +163,19 @@ struct ArchiveBrowser: View {
         }
     }
 }
+/// Finished preview handed from the decoding worker to the view; never changed after creation.
+private struct ArchiveEntryContent: @unchecked Sendable {
+    var code: CodeDocument?
+    var formatted: NSAttributedString?
+    var image: CGImage?
+    var pdf: PDFDocument?
+}
 struct ArchiveEntryPreview: View {
     let url: URL
     let entry: ArchiveItem
     var cachedData: Data? = nil
-    @State private var text: String?
+    @State private var text: CodeDocument?
+    @State private var message: String?
     @State private var image: NSImage?
     @State private var pdf: PDFDocument?
     @State private var rendered: NSAttributedString?
@@ -179,41 +187,38 @@ struct ArchiveEntryPreview: View {
             if let image { Image(nsImage:image).resizable().scaledToFit() }
             else if let pdf { PDFContent(document:pdf) }
             else if let rendered, !showSource { NativeMarkdownText(content:rendered) }
-            else if let text { ScrollView { Text(text).font(.system(.body,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) } }
+            else if let text { CodeView(document:text) }
+            else if let message { Text(message).foregroundStyle(.secondary).textSelection(.enabled) }
             else { ProgressView("Reading entry…") }
             if rendered != nil { Toggle("View Markdown source",isOn:$showSource).toggleStyle(.button) }
             Spacer(minLength:0)
-        }.onDisappear { pdf = nil; image = nil; text = nil; rendered = nil; showSource = false }
+        }.onDisappear { pdf = nil; image = nil; text = nil; message = nil; rendered = nil; showSource = false }
         .task(id:entry.path) {
             let ext = (entry.path as NSString).pathExtension.lowercased()
-            let preloaded = cachedData
-            let worker = Task.detached(priority:.userInitiated) { () -> (Data, CGImage?, PDFDocument?) in
+            let preloaded = cachedData; let path = entry.path
+            let worker = Task.detached(priority:.userInitiated) { () -> ArchiveEntryContent in
                 let data = try preloaded ?? ArchiveReader.preview(url,path:entry.path)
                 try Task<Never,Never>.checkCancellation()
                 if ["png","jpg","jpeg","gif","webp","tif","tiff"].contains(ext), let source = CGImageSourceCreateWithData(data as CFData,nil) {
                     let image = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:1800] as CFDictionary)
-                    return (Data(),image,nil)
+                    return ArchiveEntryContent(image:image)
                 }
                 if ext == "pdf" {
                     guard let document = PDFDocument(data:data), !document.isLocked, document.pageCount > 0 else { throw ArchiveReader.failure("The archived PDF is damaged, password protected or has no readable pages.") }
-                    return (Data(),nil,document)
+                    return ArchiveEntryContent(pdf:document)
                 }
-                return (Data(data.prefix(128_000)),nil,nil)
+                guard let document = CodeDocument(data:data,path:path,strict:true) else { return ArchiveEntryContent() }
+                let formatted = isMarkdown(URL(fileURLWithPath:path)) && !document.truncated ? try nativeMarkdown(document.text) : nil
+                return ArchiveEntryContent(code:document,formatted:formatted)
             }
             do {
-                let (data,cg,document) = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+                let content = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
                 guard !Task.isCancelled else { return }
-                if let cg { image = NSImage(cgImage:cg,size:.zero) }
-                else if let document { pdf = document }
-                else {
-                    var value: String?
-                    for trim in 0...min(3,data.count) { if let decoded = String(data:data.dropLast(trim),encoding:.utf8) { value = decoded; break } }
-                    if let value {
-                        text = value + (entry.size > 128_000 ? "\nPreview limited to 128 KB" : "")
-                        if ["md","markdown","mdown","mkd","mkdn"].contains(ext), entry.size <= 128_000 { rendered = try nativeMarkdown(value) }
-                    } else { text = "No built-in preview for this entry." }
-                }
-            } catch { if !Task.isCancelled { text = error.localizedDescription } }
+                if let cg = content.image { image = NSImage(cgImage:cg,size:.zero) }
+                else if let document = content.pdf { pdf = document }
+                else if let code = content.code { rendered = content.formatted; text = code }
+                else { message = "No built-in preview for this entry." }
+            } catch { if !Task.isCancelled { message = error.localizedDescription } }
         }
     }
 }

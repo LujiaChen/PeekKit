@@ -162,50 +162,10 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
 
     func highlightCode(_ source: String, language: String, indent: CGFloat) -> NSAttributedString {
         let lang = language.split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased() } ?? ""
-        let supported: Set<String> = ["swift","javascript","js","typescript","ts","json","python","py","bash","sh","shell","c","cpp","css"]
         let blockStyle = paragraphStyle(spacingBefore: 4, spacingAfter: 12, headIndent: indent + 10, firstLineIndent: indent + 10, lineHeightMultiple: 1.25)
         let bg = NSColor.quaternaryLabelColor.withAlphaComponent(0.22)
-        if source.count > 65536 || !supported.contains(lang) {
-            return NSAttributedString(string: source + "\n", attributes: [.font: monoFont, .foregroundColor: NSColor.labelColor, .backgroundColor: bg, .paragraphStyle: blockStyle])
-        }
-        let keywords: Set<String> = ["let","var","func","return","import","class","struct","enum","protocol","extension","if","else","guard","switch","case","default","for","while","in","try","catch","throw","throws","async","await","actor","public","private","static","final","true","false","nil","null","const","function","new","typeof","export","from","def","lambda","with","as","pass","None","True","False","int","void","auto","include"]
-        let kwColor = NSColor(srgbRed: 0.60, green: 0.33, blue: 0.73, alpha: 1)
-        let strColor = NSColor(srgbRed: 0.20, green: 0.53, blue: 0.29, alpha: 1)
-        let cmtColor = NSColor.secondaryLabelColor
-        let numColor = NSColor(srgbRed: 0.70, green: 0.47, blue: 0.13, alpha: 1)
-        let result = NSMutableAttributedString()
-        let chars = Array(source)
-        var i = 0
-        while i < chars.count {
-            let begin = i
-            let ch = chars[i]
-            var color: NSColor = .labelColor
-            if ch == "\"" || ch == "'" {
-                color = strColor; i += 1
-                while i < chars.count {
-                    if chars[i] == "\\" { i = min(i + 2, chars.count); continue }
-                    let cur = chars[i]; i += 1
-                    if cur == ch { break }
-                }
-            } else if (i + 1 < chars.count && ch == "/" && chars[i + 1] == "/") || (ch == "#" && ["python","py","bash","sh","shell"].contains(lang)) {
-                color = cmtColor
-                while i < chars.count && chars[i] != "\n" { i += 1 }
-            } else if i + 1 < chars.count && ch == "/" && chars[i + 1] == "*" {
-                color = cmtColor; i += 2
-                while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
-                i = min(chars.count, i + 2)
-            } else if ch.isASCII && (ch.isLetter || ch == "_" || ch == "$") {
-                i += 1
-                while i < chars.count && chars[i].isASCII && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "$") { i += 1 }
-                if keywords.contains(String(chars[begin..<i])) { color = kwColor }
-            } else if ch.isASCII && ch.isNumber {
-                color = numColor; i += 1
-                while i < chars.count && (chars[i].isNumber || chars[i] == "." || chars[i] == "_" || chars[i] == "x" || chars[i] == "X" || ("a"..."f").contains(chars[i]) || ("A"..."F").contains(chars[i])) { i += 1 }
-            } else {
-                i += 1
-            }
-            result.append(NSAttributedString(string: String(chars[begin..<i]), attributes: [.font: monoFont, .foregroundColor: color, .backgroundColor: bg, .paragraphStyle: blockStyle]))
-        }
+        let result = NSMutableAttributedString(string: source, attributes: [.font: monoFont, .foregroundColor: NSColor.labelColor, .backgroundColor: bg, .paragraphStyle: blockStyle])
+        if source.utf16.count <= 65536, let known = CodeLanguage.named(lang) { CodeHighlighter.colour(result, language: known) }
         result.append(NSAttributedString(string: "\n", attributes: [.font: monoFont, .paragraphStyle: blockStyle]))
         return result
     }

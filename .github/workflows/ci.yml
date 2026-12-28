@@ -22,6 +22,8 @@ jobs:
         run: ./Tests/run.sh
       - name: Archive security regressions
         run: ./Tests/archive.sh
+      - name: Code viewer, highlighting and text decoding
+        run: ./Tests/code.sh
       - name: Browser lifecycle, tree and sorting tests
         run: ./Tests/browser.sh
       - name: File-backed PDF and viewer regressions

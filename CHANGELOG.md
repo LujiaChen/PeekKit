@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a code and text viewer for files opened inside folders and archives: syntax colours for 27 languages and formats, line numbers, find (`⌘F`, `⌘G`), optional line wrapping and copy. The first 128 KB of a file is shown.
+- Preview source files that macOS does not identify as text (Rust, Go, Kotlin, Lua, `.conf`, `.env`) and extensionless text such as `README` and `Makefile`. Binary files are detected and not shown as text.
+- Read GB18030 / GBK Chinese text in folder and archive previews.
+- Use the same highlighter for Markdown code blocks in folder and archive previews.
 - Open archives containing symbolic or hard links, macOS extended attributes or a `git archive` global header instead of rejecting the whole file. Links are listed with their target but never resolved, previewed or opened.
 - Keep archive tree children under their own folder when sibling names share a prefix (`src`, `src-tauri`).
 - Make Retry reload an archive after a read failure, not only after cancelling.
