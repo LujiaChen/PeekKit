@@ -60,7 +60,7 @@ cd PeekKit
 ./build.sh
 ```
 
-Move `.build/PeekKit.app` to `/Applications` (or run `./install.sh` to build, overwrite `/Applications/PeekKit.app`, and refresh Quick Look automatically).
+Move `.build/PeekKit.app` to `/Applications` (or run `./install.sh` instead of `./build.sh` to build, replace `/Applications/PeekKit.app`, and refresh Quick Look automatically).
 
 ## Documentation
 
