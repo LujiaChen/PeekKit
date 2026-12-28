@@ -64,7 +64,7 @@ Move `.build/PeekKit.app` to `/Applications` (or run `./install.sh` instead of `
 
 ## Documentation
 
-- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.4.0)
+- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.5.0)
 - [Disk Analysis Definitions & Limits](docs/ANALYSIS.md) — Logical vs. allocated size, symlinks, hard links, and cloud placeholders
 - [Archive Security Limits](docs/ARCHIVES.md) — Supported codecs, memory budgets, and fail-closed rules
 - [PDF Architecture](docs/PDF.md) — Descriptor-pinned file-backed viewing
