@@ -225,10 +225,13 @@ enum SevenZipReader {
         for i in f.names.indices {
             try checkpoint(); let path = try ArchiveReader.safePath(f.names[i]); guard !path.isEmpty, explicit.insert(path).inserted else { throw fail("empty/duplicate path") }
             let directory = f.empty[i] && !f.emptyFile[emptyIndex]
+            var isLink = false
             if f.empty[i] { emptyIndex += 1 }
             if let attr = f.attributes[i] {
                 let mode = (attr >> 16) & 0xf000
-                guard attr & 0x400 == 0, (attr & 0x8000 == 0 || mode == 0 || mode == (directory ? 0x4000 : 0x8000)), (attr & 0x10 != 0) == directory else { throw fail("links/special or inconsistent attributes") }
+                // A Unix symbolic link stores its target as small file content; list it without opening it.
+                isLink = attr & 0x8000 != 0 && mode == 0xa000 && !f.empty[i] && sizes[streamIndex] <= 4096
+                guard attr & 0x400 == 0, (attr & 0x8000 == 0 || mode == 0 || isLink || mode == (directory ? 0x4000 : 0x8000)), (attr & 0x10 != 0) == directory else { throw fail("links/special or inconsistent attributes") }
             }
             let size = f.empty[i] ? 0 : sizes[streamIndex]
             if !f.empty[i] { filePaths.append(path); streamIndex += 1 }
@@ -239,7 +242,7 @@ enum SevenZipReader {
                 if items[parent] == nil { items[parent] = ArchiveItem(path:parent,directory:true,size:0,modified:nil) }
             }
             if let previous = items[path], previous.directory && !directory { throw fail("conflicting paths") }
-            items[path] = ArchiveItem(path:path,directory:directory,size:Int64(size),modified:f.modified[i])
+            items[path] = ArchiveItem(path:path,directory:directory,size:isLink ? 0 : Int64(size),modified:f.modified[i],link:isLink ? ArchiveReader.displayTarget(nil) : nil)
             guard items.count <= 20_000 else { throw fail("hierarchy node limit") }
         }
         var result: Data?
@@ -256,6 +259,11 @@ enum SevenZipReader {
                     position += size
                     if let crc = digests[index], crc32(slice) != crc { throw fail("file checksum mismatch") }
                     let entryPath = filePaths[index]
+                    if items[entryPath]?.link != nil {
+                        if entryPath == selected { throw fail("links are listed but not opened") }
+                        items[entryPath]?.link = ArchiveReader.displayTarget(String(data:Data(slice),encoding:.utf8))
+                        index += 1; continue
+                    }
                     if entryPath == selected { result = Data(slice) }
                     if collectAll { collected[entryPath] = Data(slice) }
                     index += 1

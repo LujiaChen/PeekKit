@@ -160,10 +160,10 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
         }
     }
 
-    func highlightCode(_ source: String, language: String) -> NSAttributedString {
+    func highlightCode(_ source: String, language: String, indent: CGFloat) -> NSAttributedString {
         let lang = language.split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased() } ?? ""
         let supported: Set<String> = ["swift","javascript","js","typescript","ts","json","python","py","bash","sh","shell","c","cpp","css"]
-        let blockStyle = paragraphStyle(spacingBefore: 4, spacingAfter: 12, headIndent: 10, firstLineIndent: 10, lineHeightMultiple: 1.25)
+        let blockStyle = paragraphStyle(spacingBefore: 4, spacingAfter: 12, headIndent: indent + 10, firstLineIndent: indent + 10, lineHeightMultiple: 1.25)
         let bg = NSColor.quaternaryLabelColor.withAlphaComponent(0.22)
         if source.count > 65536 || !supported.contains(lang) {
             return NSAttributedString(string: source + "\n", attributes: [.font: monoFont, .foregroundColor: NSColor.labelColor, .backgroundColor: bg, .paragraphStyle: blockStyle])
@@ -210,6 +210,11 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
         return result
     }
 
+    func headingFont(_ token: [String: Any]) -> NSFont {
+        let sizes: [CGFloat] = [24, 20, 17, 15, 14, 13]
+        return NSFont.systemFont(ofSize: sizes[max(1, min(6, token["depth"] as? Int ?? 1)) - 1], weight: .bold)
+    }
+
     func appendBlocks(_ blocks: [[String: Any]], indent: CGFloat = 0, quoteColor: NSColor = .labelColor) {
         for token in blocks {
             let type = token["type"] as? String ?? ""
@@ -217,9 +222,7 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
             case "space":
                 continue
             case "heading":
-                let depth = max(1, min(6, token["depth"] as? Int ?? 1))
-                let sizes: [CGFloat] = [24, 20, 17, 15, 14, 13]
-                let headingFont = NSFont.systemFont(ofSize: sizes[depth - 1], weight: .bold)
+                let headingFont = headingFont(token)
                 let p = paragraphStyle(spacingBefore: output.length == 0 ? 0 : 14, spacingAfter: 6, headIndent: indent, firstLineIndent: indent)
                 let line = NSMutableAttributedString()
                 if let inline = token["tokens"] as? [[String: Any]] {
@@ -244,7 +247,7 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
             case "code":
                 let text = token["text"] as? String ?? ""
                 let lang = token["lang"] as? String ?? ""
-                output.append(highlightCode(text, language: lang))
+                output.append(highlightCode(text, language: lang, indent: indent))
             case "blockquote":
                 if let nested = token["tokens"] as? [[String: Any]] {
                     appendBlocks(nested, indent: indent + 18, quoteColor: .secondaryLabelColor)
@@ -261,21 +264,22 @@ private func renderNativeTokens(_ tokens: [[String: Any]]) -> NSAttributedString
                     let itemIndent = indent + 18
                     let p = paragraphStyle(spacingAfter: 4, headIndent: itemIndent, firstLineIndent: indent)
                     let line = NSMutableAttributedString(string: marker, attributes: [.font: baseFont, .foregroundColor: quoteColor])
-                    let subTokens = item["tokens"] as? [[String: Any]] ?? []
-                    var nestedLists: [[String: Any]] = []
-                    for sub in subTokens {
-                        let subType = sub["type"] as? String ?? ""
-                        if subType == "list" { nestedLists.append(sub) }
-                        else if let inline = sub["tokens"] as? [[String: Any]] {
-                            appendInline(inline, to: line, baseFont: baseFont, color: quoteColor)
-                        } else if let text = sub["text"] as? String {
-                            line.append(NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: quoteColor]))
+                    // Leading text shares the marker's line. Every later block (code, table, quote,
+                    // paragraph, nested list) keeps its own layout, indented under the item.
+                    var blocks = (item["tokens"] as? [[String: Any]] ?? []).filter { !["space", "checkbox"].contains($0["type"] as? String ?? "") }
+                    if let first = blocks.first, let type = first["type"] as? String, ["text", "paragraph", "heading"].contains(type) {
+                        blocks.removeFirst()
+                        let leadFont = type == "heading" ? headingFont(first) : baseFont
+                        if let inline = first["tokens"] as? [[String: Any]] {
+                            appendInline(inline, to: line, baseFont: leadFont, bold: type == "heading", color: quoteColor)
+                        } else if let text = first["text"] as? String {
+                            line.append(NSAttributedString(string: text, attributes: [.font: leadFont, .foregroundColor: quoteColor]))
                         }
                     }
                     line.append(NSAttributedString(string: "\n"))
                     line.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: line.length))
                     output.append(line)
-                    if !nestedLists.isEmpty { appendBlocks(nestedLists, indent: itemIndent, quoteColor: quoteColor) }
+                    appendBlocks(blocks, indent: itemIndent, quoteColor: quoteColor)
                 }
             case "table":
                 let header = token["header"] as? [[String: Any]] ?? []

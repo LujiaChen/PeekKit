@@ -44,6 +44,44 @@ with tarfile.open(r/'conflict.tar','w') as a:
 (r/'secret.txt').write_text('secret');subprocess.run(['/usr/bin/zip','-q','-P','fixture-password',str(r/'encrypted.zip'),'secret.txt'],cwd=r,check=True)
 import bz2
 with gzip.open(r/'app.log.gz','wb') as f:f.write(b'log line 1\n')
+# Everyday archives: links, git's global header, macOS extended attributes, sibling folders sharing a prefix.
+def tar(name,entries,**kw):
+ with tarfile.open(r/name,'w:gz' if name.endswith('gz') else 'w',**kw) as a:
+  for path,kind,body,link,pax in entries:
+   t=tarfile.TarInfo(path);t.type=kind;t.size=len(body);t.linkname=link;t.pax_headers=pax;a.addfile(t,io.BytesIO(body))
+R,S,H=tarfile.REGTYPE,tarfile.SYMTYPE,tarfile.LNKTYPE
+tar('links.tar',[('a.txt',R,b'hello','',{}),('sym',S,b'','../../etc/passwd',{}),('hard',H,b'','a.txt',{})])
+tar('longlink-gnu.tar',[('sym',S,b'','t'*300,{})],format=tarfile.GNU_FORMAT)
+tar('longlink-pax.tar',[('sym',S,b'','t'*300,{})],format=tarfile.PAX_FORMAT)
+tar('bidilink.tar',[('sym',S,b'','a\u202egnp.exe',{})])
+tar('linkconflict.tar',[('d',S,b'','/tmp',{}),('d/child',R,b'x','',{})])
+tar('git.tar.gz',[('p/a.txt',R,b'hello','',{})],format=tarfile.PAX_FORMAT,pax_headers={'comment':'a'*40})
+def pax(name,kind,records):
+ # tarfile cannot write raw header blocks through addfile's own PAX handling, so emit them directly.
+ body=b''
+ for key,value in records:
+  rest=b' '+key+b'='+value+b'\n';n=len(rest)+1
+  while len(str(n))+len(rest)!=n:n=len(str(n))+len(rest)
+  body+=str(n).encode()+rest
+ with tarfile.open(r/name,'w',format=tarfile.USTAR_FORMAT) as a:
+  h=tarfile.TarInfo('pax');h.type=kind;h.size=len(body);a.addfile(h,io.BytesIO(body))
+  t=tarfile.TarInfo('a.txt');t.size=5;a.addfile(t,io.BytesIO(b'hello'))
+pax('xattr.tar',b'x',[(b'SCHILY.xattr.com.apple.quarantine',b'0081;\xff\n12 size=9\n'),(b'LIBARCHIVE.xattr.com.apple.quarantine',b'MDA4MQ')])
+pax('paxsize.tar',b'x',[(b'size',b'9')])
+pax('paxsparse.tar',b'x',[(b'GNU.sparse.realsize',b'999999999')])
+pax('globalpath.tar',b'g',[(b'path',b'../evil')])
+b=bytearray((r/'links.tar').read_bytes());i=1024;assert b[i:i+3]==b'sym';b[i+124:i+136]=b'00000000001\0';b[i+148:i+156]=b' '*8;b[i+148:i+156]=b'%06o\0 '%sum(b[i:i+512]);(r/'linkpayload.tar').write_bytes(b)
+def ziplink(name,target):
+ with zipfile.ZipFile(r/name,'w',compression=zipfile.ZIP_DEFLATED) as a:
+  a.writestr('a.txt',b'hello');z=zipfile.ZipInfo('sym');z.create_system=3;z.external_attr=0o120777<<16;a.writestr(z,target)
+ziplink('links.zip','../../etc/passwd');ziplink('linkbomb.zip','t'*5000)
+(r/'mac').mkdir();(r/'mac/a.txt').write_text('hello');subprocess.run(['/usr/bin/xattr','-w','com.apple.quarantine','0081;0;Test;',str(r/'mac/a.txt')],check=True)
+subprocess.run(['/usr/bin/tar','-czf',str(r/'mac.tgz'),'mac'],cwd=r,check=True)
+(r/'mac/sym').symlink_to('a.txt');subprocess.run(['/usr/bin/zip','-qry',str(r/'mac.zip'),'mac'],cwd=r,check=True)
+with gzip.open(r/'big.log.gz','wb') as f:f.write(b'log line\n'*(4*1024*1024))
+with gzip.open(r/'bigzeros.bin.gz','wb') as f:f.write(bytes(33*1024*1024))
+with gzip.open(r/'zeros.bin.gz','wb') as f:f.write(bytes(4096))
+(r/'inner.gz').write_bytes((r/'valid.tar.gz').read_bytes())
 (r/'dump.sql.bz2').write_bytes(bz2.compress(b'SELECT 1;\n'))
 PY
 python3 "$ROOT/Tests/make-sevenzip.py" "$TEMP"
