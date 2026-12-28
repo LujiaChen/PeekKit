@@ -71,6 +71,10 @@ From a clean checkout run Tests/registration.sh, Tests/run.sh, Tests/archive.sh,
 
 Run the same complete source-build suite as 1.3.1. New checks cover CJK table/viewport geometry, light/dark semantic text colors, lazy page menus, cancellation before view creation, 20 repeated representable teardowns and 100 redundant PDF updates preserving view/document identity and zoom. The final suite has 231 checks (PDF 25, Browser 40; all prior checks retained). See [profiling, Finder results and limits](VALIDATION-1.3.2.md).
 
+## Code viewer
+
+`./Tests/code.sh` covers language detection, lexing (including hostile input for every language), text decoding, line numbers, find and wrapping. `./Tests/browser.sh` covers which files are previewed as text.
+
 ## Distribution and installation helper
 
 After a build, run `./Tests/distribution.sh .build/PeekKit.app`. The 19 checks use

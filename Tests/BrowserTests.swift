@@ -109,9 +109,19 @@ import Darwin
         do { _ = try PreviewPayload.load(base.appendingPathComponent("bad.txt")); check("malformedTextDoesNotCrash",true) } catch { check("malformedTextDoesNotCrash",true) }
         let wide = base.appendingPathComponent("wide.txt")
         try String(repeating: "你", count: 50_000).write(to: wide, atomically:true, encoding:.utf8)
-        if case .text(let value) = try PreviewPayload.load(wide) { check("utf8BoundaryPreview",value.contains("Preview limited") && value.hasPrefix("你")) } else { check("utf8BoundaryPreview",false) }
+        if case .text(let value) = try PreviewPayload.load(wide) { check("utf8BoundaryPreview",value.truncated && value.text.hasPrefix("你") && value.text.allSatisfy { $0 == "你" }) } else { check("utf8BoundaryPreview",false) }
         let utf16 = base.appendingPathComponent("utf16.txt");try "你好 café".write(to:utf16,atomically:true,encoding:.utf16)
-        if case .text(let value) = try PreviewPayload.load(utf16) { check("utf16TextPreview",value=="你好 café") } else { check("utf16TextPreview",false) }
+        if case .text(let value) = try PreviewPayload.load(utf16) { check("utf16TextPreview",value.text=="你好 café" && value.encoding=="UTF-16") } else { check("utf16TextPreview",false) }
+        // Kept outside `base`, whose item count later checks rely on.
+        let code = base.deletingLastPathComponent().appendingPathComponent("code"); try fm.createDirectory(at:code,withIntermediateDirectories:true)
+        func payload(_ name: String, _ data: Data) throws -> CodeDocument? {
+            let file = code.appendingPathComponent(name); try data.write(to:file)
+            if case .text(let value) = try PreviewPayload.load(file) { return value }
+            return nil
+        }
+        let untyped = [("main.rs","Rust"),("main.go","Go"),("Main.kt","Kotlin"),("init.lua","Lua"),("app.ts","TypeScript"),("site.conf","Configuration"),(".env","Configuration"),("Makefile","Makefile"),("Dockerfile","Dockerfile"),("README","Plain text"),("notes.unknownext","Plain text")]
+        check("sourceFilesWithoutSystemTextTypePreview", try untyped.allSatisfy { try payload($0.0,Data("a = 1\n".utf8))?.language == $0.1 })
+        check("binaryFilesAreNotShownAsText", try ["clip.ts","tool","data.unknownext"].allSatisfy { try payload($0,Data([0x47,0x40,0,0x10,0,1,2,3])) == nil })
         let denied = base.appendingPathComponent("Denied");try fm.createDirectory(at:denied,withIntermediateDirectories:true);try fm.setAttributes([.posixPermissions:0],ofItemAtPath:denied.path)
         model.load(base);try await settle { !model.loading && model.entries.contains { $0.name=="Denied" } }
         if let entry=model.entries.first(where:{$0.name=="Denied"}) {

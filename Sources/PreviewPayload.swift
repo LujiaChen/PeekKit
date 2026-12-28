@@ -3,7 +3,7 @@ import PDFKit
 import UniformTypeIdentifiers
 
 enum PreviewPayload {
-    case markdown, image(CGImage), pdf(FileBackedPDF), text(String), unsupported
+    case markdown, image(CGImage), pdf(FileBackedPDF), text(CodeDocument), unsupported
     static func load(_ url: URL) throws -> PreviewPayload {
         try LocalFilePolicy.requireLocal(url)
         try Task<Never, Never>.checkCancellation()
@@ -14,17 +14,13 @@ enum PreviewPayload {
         if v.contentType?.conforms(to: .pdf) == true || url.pathExtension.lowercased() == "pdf" {
             return .pdf(try FileBackedPDF.load(url))
         }
-        if v.contentType?.conforms(to: .text) == true || ["json","yaml","yml","swift","py","js","ts","csv","log","sh"].contains(url.pathExtension.lowercased()) {
-            let data = try LocalFilePolicy.read(url, maximum: 128_001)
-            let prefix = Data(data.prefix(128_000))
-            var decoded: String?
-            if prefix.starts(with: [0xff, 0xfe]) || prefix.starts(with: [0xfe, 0xff]) { decoded = String(data: prefix.prefix(prefix.count - prefix.count % 2), encoding: .utf16) }
-            else {
-                for trim in 0...min(3, prefix.count) {
-                    if let value = String(data: prefix.dropLast(trim), encoding: .utf8) { decoded = value; break }
-                }
-            }
-            if let text = decoded { return .text(text + (data.count > 128_000 ? "\n\n… Preview limited to the first 128 KB." : "")) }
+        // macOS has no text type for many source files (.rs, .go, .kt, .env) or for names such as
+        // README and Makefile, so unknown types are read too and shown only if they really are text.
+        let isText = v.contentType?.conforms(to: .text) == true
+        let unknown = v.contentType.map { $0.isDynamic || $0 == .data || $0.identifier == "public.unix-executable" } ?? true
+        if isText || unknown || CodeLanguage.detect(path: url.path) != nil {
+            let data = try LocalFilePolicy.read(url, maximum: CodeDocument.maximumBytes + 1)
+            if let document = CodeDocument(data: data, path: url.path, strict: !isText) { return .text(document) }
         }
         return .unsupported
     }
