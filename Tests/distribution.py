@@ -2,11 +2,13 @@
 import hashlib
 import json
 from pathlib import Path
+import os
 import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(sys.argv[1]).resolve()
@@ -120,6 +122,80 @@ with tempfile.TemporaryDirectory(prefix='PeekKit distribution tests ') as tmp:
     command('/usr/bin/ditto', ext, app / 'Contents/PlugIns/Unexpected.appex')
     resign(app)
     check('extraExtensionRejected', helper(app, '--check-only', ok=False).returncode != 0)
+
+    # install.sh: replaces only PeekKit, and never leaves the user without an app.
+    place = base / 'Install here'
+    place.mkdir()
+    target = place / 'PeekKit.app'
+
+    def install(*args, script=ROOT / 'install.sh'):
+        return command('/bin/bash', script, *args, '--from', SOURCE, '--no-register', ok=False)
+
+    def clean():
+        return not list(place.glob('.PeekKit-install.*'))
+
+    check('installFresh', install(target).returncode == 0 and digest(target) == digest(SOURCE) and clean())
+    (target / 'Contents/old-marker').write_text('old')
+    check('installReplacesPreviousPeekKit', install(target).returncode == 0 and digest(target) == digest(SOURCE) and clean())
+
+    precious = base / 'precious'
+    precious.mkdir()
+    (precious / 'keep.txt').write_text('keep')
+    check('installRefusesOtherFolders', all(install(p).returncode != 0 for p in (precious, base, '/', '')) and (precious / 'keep.txt').exists())
+    other = base / 'Other' / 'PeekKit.app'
+    (other / 'Contents').mkdir(parents=True)
+    (other / 'keep.txt').write_text('keep')
+    refused = install(other).returncode != 0
+    (other / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'com.example.other'}))
+    check('installRefusesOtherApps', refused and install(other).returncode != 0 and (other / 'keep.txt').exists())
+    linked = base / 'Install link' / 'PeekKit.app'
+    linked.parent.mkdir()
+    linked.symlink_to(target, target_is_directory=True)
+    check('installRefusesSymlink', install(linked).returncode != 0 and linked.is_symlink() and target.exists())
+    check('installRejectsBadArguments', all(install(*a).returncode != 0 for a in ((target, target), ('--unknown',), (base / 'missing' / 'PeekKit.app',))))
+
+    before = digest(target)
+    broken = base / 'Broken' / 'PeekKit.app'
+    command('/usr/bin/ditto', SOURCE, broken)
+    (broken / 'Contents/Resources/Welcome.md').write_text('tampered')
+    result = command('/bin/bash', ROOT / 'install.sh', target, '--from', broken, '--no-register', ok=False)
+    check('installKeepsOldAppWhenNewIsInvalid', result.returncode != 0 and digest(target) == before and clean())
+
+    # Force the second rename to fail, after the old app has been moved aside.
+    fake = base / 'Failing copy'
+    (fake / 'Tools').mkdir(parents=True)
+    shutil.copy(ROOT / 'Tools/verify-app.sh', fake / 'Tools')
+    text = (ROOT / 'install.sh').read_text()
+    swap = '/bin/mv "$STAGE/PeekKit.app" "$TARGET"'
+    assert text.count(swap) == 1
+    (fake / 'install.sh').write_text(text.replace(swap, '[[ ! -e "$TARGET" ]] && echo moved-aside; false'))
+    (target / 'Contents/old-marker').write_text('old')
+    result = install(target, script=fake / 'install.sh')
+    check('installRestoresOldAppWhenSwapFails', result.returncode != 0 and 'moved-aside' in result.stdout and (target / 'Contents/old-marker').exists() and clean())
+    (target / 'Contents/old-marker').unlink()
+
+    # Stand-ins for a running installed copy and an unrelated process of the same name.
+    def running(folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        program = folder / 'PeekKit'
+        shutil.copy('/bin/sleep', program)
+        command('/usr/bin/codesign', '--force', '--sign', '-', program)
+        return subprocess.Popen([str(program), '60'])
+    inside, outside = running(target / 'Contents/Helpers'), running(base / 'Unrelated')
+    time.sleep(0.5)
+    alive = inside.poll() is None and outside.poll() is None
+    done = install(target).returncode == 0
+    time.sleep(0.5)
+    check('installStopsOnlyTheReplacedCopy', alive and done and inside.poll() is not None and outside.poll() is None)
+    for process in (inside, outside):
+        process.kill()
+        process.wait()
+
+    if os.geteuid() != 0:
+        place.chmod(0o555)
+        blocked = install(target)
+        place.chmod(0o755)
+        check('installExplainsUnwritableFolder', blocked.returncode != 0 and 'cannot write' in blocked.stderr and target.exists())
 
 report = ROOT / '.build/test-results/Distribution-Validation.json'
 report.parent.mkdir(parents=True, exist_ok=True)

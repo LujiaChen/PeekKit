@@ -77,7 +77,7 @@ Run the same complete source-build suite as 1.3.1. New checks cover CJK table/vi
 
 ## Distribution and installation helper
 
-After a build, run `./Tests/distribution.sh .build/PeekKit.app`. The 19 checks use
+After a build, run `./Tests/distribution.sh .build/PeekKit.app`. The 29 checks use
 real macOS codesign/xattr tools on temporary copies only, including paths with
 spaces, no-op validation, explicit quarantine consent, recursive scoped removal,
 preservation of unrelated xattrs and both entitlements, repeated preparation,

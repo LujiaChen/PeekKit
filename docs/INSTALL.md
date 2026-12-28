@@ -102,6 +102,12 @@ git checkout v1.3.3
 ./build.sh
 ```
 
+On versions that include `install.sh`, `./install.sh` does the build and installation
+in one step. It verifies the new app before moving the old one, restores the old one
+if the swap fails, quits only the copy being replaced, then registers both extensions
+through `install-app.sh` and opens PeekKit. It replaces only an existing PeekKit and
+never uses `sudo`. For another location, run `./install.sh "$HOME/Applications/PeekKit.app"`.
+
 Alternatively download a source ZIP and its checksum from the release. Follow
 [build instructions](BUILDING.md), move `.build/PeekKit.app` to Applications,
 open it once and enable both extensions as above. Local builds default to

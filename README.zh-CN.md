@@ -60,7 +60,7 @@ cd PeekKit
 ./build.sh
 ```
 
-将 `.build/PeekKit.app` 放入 `/Applications`（或直接运行 `./install.sh` 一键完成编译、覆盖安装与 Quick Look 缓存刷新）。
+将 `.build/PeekKit.app` 放入 `/Applications`（或用 `./install.sh` 代替 `./build.sh`，一键完成编译、覆盖安装与 Quick Look 缓存刷新）。
 
 ## 延伸文档
 
