@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Open archives containing symbolic or hard links, macOS extended attributes or a `git archive` global header instead of rejecting the whole file. Links are listed with their target but never resolved, previewed or opened.
+- Keep archive tree children under their own folder when sibling names share a prefix (`src`, `src-tauri`).
+- Make Retry reload an archive after a read failure, not only after cancelling.
+- Report the 32 MiB limit for large single-file `.gz` / `.bz2` content, and stop showing zero-filled files as empty archives.
+- Preserve code blocks, tables, quotes and paragraphs inside Markdown list items in folder and archive previews.
+
 ## 1.4.0 — Performance, archive & UI bug fixes (build 10)
 
 - Render folder Markdown previews off the main thread using cached per-bundle `JSContext` and `marked.lexer` tokens, avoiding `NSAttributedString(html:)` main-thread stalls and Swift 6 `Sendable` warnings.

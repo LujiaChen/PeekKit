@@ -3,10 +3,20 @@ import ImageIO
 import PDFKit
 import os
 
+/// Identifies one load of an archive. Retrying must change the identity even when nothing was
+/// cancelled, otherwise SwiftUI sees the same task and does not run it again.
+struct ArchiveLoadState: Equatable {
+    private(set) var cancelled = false
+    private(set) var attempt = 0
+    mutating func cancel() { cancelled = true }
+    mutating func retry() { cancelled = false; attempt += 1 }
+    func taskID(for url: URL) -> String { "\(url.absoluteString)|\(cancelled)|\(attempt)" }
+}
+
 struct ArchiveBrowser: View {
     let url: URL
     var embedded: Bool = false
-    @State private var cancelled = false
+    @State private var load = ArchiveLoadState()
     @FocusState private var browserFocused: Bool
     @State private var session: ArchiveReader.ArchiveSession?
     private var listing: ArchiveListing? { session?.listing }
@@ -37,10 +47,10 @@ struct ArchiveBrowser: View {
                 } else if let error {
                     VStack(spacing:12) {
                         ContentUnavailableView("Unable to read archive",systemImage:"archivebox",description:Text(error))
-                        Button("Retry") { cancelled = false }
+                        Button("Retry") { load.retry() }
                     }
                 } else {
-                    VStack { ProgressView("Validating archive…"); Button("Cancel") { cancelled = true }; Spacer() }
+                    VStack { ProgressView("Validating archive…"); Button("Cancel") { load.cancel() }; Spacer() }
                 }
                 if let selected {
                     ArchiveEntryPreview(url:url,entry:selected,cachedData:session?.entries[selected.path]).id(selected.path)
@@ -48,10 +58,10 @@ struct ArchiveBrowser: View {
                 }
             }
         }.padding(16).frame(minWidth:600,maxWidth:.infinity,minHeight:400,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
-        .onChange(of:url) { cancelled = false }
-        .task(id:url.absoluteString+String(cancelled)) {
+        .onChange(of:url) { load = ArchiveLoadState() }
+        .task(id:load.taskID(for:url)) {
             session = nil; error = nil; selected = nil; rows = []; current = ""; expanded = []; focused = nil; query = ""
-            if cancelled { error = "Archive reading cancelled"; return }
+            if load.cancelled { error = "Archive reading cancelled"; return }
             let worker = Task.detached(priority:.userInitiated) { try ArchiveReader.openSession(url) }
             do {
                 let value = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
@@ -69,13 +79,15 @@ struct ArchiveBrowser: View {
         }
         .task(id: presentationID) {
             let items = listing?.items ?? []; let root = current; let search = query; let mode = tree; let open = expanded; let ordering = sort
-            let worker = Task.detached { items.filter { item in
+            let worker = Task.detached { () -> [ArchiveItem] in
+            let matching = items.filter { item in
                 if !search.isEmpty { return item.path.localizedStandardContains(search) }
                 if !mode { return item.parent == root }
                 let parts = item.path.split(separator:"/")
                 return (1..<parts.count).allSatisfy { open.contains(parts.prefix($0).joined(separator:"/")) }
-            }.sorted { a,b in
-                if mode { return a.path.localizedStandardCompare(b.path) == .orderedAscending }
+            }
+            if mode { return ArchiveOrdering.tree(matching) }
+            return matching.sorted { a,b in
                 if a.directory != b.directory { return a.directory }
                 if ordering == "Size", a.size != b.size { return a.size > b.size }
                 if ordering == "Modified", a.modified != b.modified { return (a.modified ?? .distantPast) > (b.modified ?? .distantPast) }
@@ -107,16 +119,17 @@ struct ArchiveBrowser: View {
                             if tree && item.directory { Button { if !expanded.insert(item.path).inserted { expanded.remove(item.path) } } label: { Image(systemName:expanded.contains(item.path) ? "chevron.down" : "chevron.right") }.accessibilityLabel("Expand or collapse " + item.name).buttonStyle(.plain) }
                             Button { open(item) } label: {
                                 HStack {
-                                    Image(systemName:item.directory ? "folder.fill" : "doc").foregroundStyle(.blue)
+                                    Image(systemName:item.link != nil ? "link" : item.directory ? "folder.fill" : "doc").foregroundStyle(.blue)
                                     Text(query.isEmpty ? item.name : item.path).lineLimit(1)
+                                    if let target = item.link { Text("→ "+target).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                                     Spacer()
                                     if !tree && sort == "Modified" {
                                         Text(item.modified?.formatted(date:.abbreviated,time:.shortened) ?? "—").font(.caption).foregroundStyle(.secondary).frame(width:140,alignment:.trailing)
                                     }
-                                    Text(item.directory ? "Folder" : (item.name as NSString).pathExtension.uppercased()).foregroundStyle(.secondary)
-                                    Text(item.directory ? "—" : fileSize(item.size)).monospacedDigit().frame(width:90,alignment:.trailing)
+                                    Text(item.link != nil ? "Link" : item.directory ? "Folder" : (item.name as NSString).pathExtension.uppercased()).foregroundStyle(.secondary)
+                                    Text(item.directory || item.link != nil ? "—" : fileSize(item.size)).monospacedDigit().frame(width:90,alignment:.trailing)
                                 }.contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).help(item.link != nil ? "Links are listed but not opened" : item.path)
                         }.padding(.leading, tree && query.isEmpty ? CGFloat(item.path.split(separator:"/").count-1)*14 : 0).padding(7)
                          .background(focused == item.path ? Color.accentColor.opacity(0.15) : .clear).id(item.path)
                     }
@@ -138,6 +151,7 @@ struct ArchiveBrowser: View {
     }
     private func open(_ item: ArchiveItem) {
         focused = item.path
+        if item.link != nil { return }
         if item.directory {
             if tree {
                 if !expanded.insert(item.path).inserted { expanded.remove(item.path) }

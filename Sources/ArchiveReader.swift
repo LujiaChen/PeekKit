@@ -8,10 +8,25 @@ struct ArchiveItem: Identifiable, Sendable {
     let directory: Bool
     let size: Int64
     let modified: Date?
+    /// Display-only target of a symbolic or hard link. Links are listed, never resolved or opened.
+    var link: String? = nil
     var name: String { (path as NSString).lastPathComponent }
     var parent: String { let p = (path as NSString).deletingLastPathComponent; return p == "." ? "" : p }
 }
 struct ArchiveListing: Sendable { let items: [ArchiveItem]; let compressedBytes: Int; let format: String }
+enum ArchiveOrdering {
+    /// Parent-first order comparing one path component at a time. Comparing whole paths would sort
+    /// "src-tauri" between "src" and "src/x", because "-" orders before "/".
+    static func tree(_ items: [ArchiveItem]) -> [ArchiveItem] {
+        items.map { (item: $0, parts: $0.path.split(separator:"/").map(String.init)) }.sorted { a, b in
+            for (left, right) in zip(a.parts, b.parts) where left != right {
+                let order = left.localizedStandardCompare(right)
+                return order == .orderedSame ? left < right : order == .orderedAscending
+            }
+            return a.parts.count < b.parts.count
+        }.map(\.item)
+    }
+}
 enum ArchiveReader {
     static let maximumInput = 64 * 1024 * 1024
     static let maximumEntry = 32 * 1024 * 1024
@@ -23,6 +38,12 @@ enum ArchiveReader {
         let parts = path.split(separator:"/", omittingEmptySubsequences:true).filter{$0 != "."}
         guard !parts.contains(".."), parts.count <= 64 else { throw failure("Unsafe path or nesting limit exceeded") }
         return parts.joined(separator:"/")
+    }
+    /// Link targets are untrusted text shown beside the name; drop control/bidi characters and cap the length.
+    static func displayTarget(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "unknown target" }
+        let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+        return String(String.UnicodeScalarView(raw.unicodeScalars.prefix(512).map { hidden.contains($0.properties.generalCategory) ? "\u{fffd}" : $0 }))
     }
     private static func integer(_ data: Data, _ at: Int, _ count: Int) throws -> Int {
         guard at >= 0, count <= 8, at <= data.count-count else { throw failure("Invalid archive bounds") }
@@ -45,11 +66,39 @@ enum ArchiveReader {
                 let count = archive_read_data(a,&buffer,buffer.count)
                 guard count >= 0 else { throw failure("Damaged compressed stream") }
                 if count == 0 { break }
-                guard output.count <= maximumDecoded-count else { throw failure("Expanded TAR exceeds 128 MiB") }
+                guard output.count <= maximumDecoded-count else { throw failure("Decompressed content exceeds the 128 MiB limit") }
                 output.append(contentsOf:buffer.prefix(count))
             }
             guard !output.starts(with:[0x50,0x4b]) else { throw failure("Wrapped ZIP is unsupported") }
             return output
+        }
+    }
+    private static func tarChecksum(_ data: Data, _ offset: Int) -> Int {
+        (0..<512).reduce(0) { $0 + ((148..<156).contains($1) ? 32 : Int(data[offset+$1])) }
+    }
+    /// Distinguishes a compressed TAR from an ordinary compressed file; an all-zero block is not a header.
+    private static func startsWithTarHeader(_ data: Data) -> Bool {
+        guard data.count >= 512 else { return false }
+        let digits = data[148..<156].drop(while:{$0 == 32}).prefix(while:{$0 >= 48 && $0 <= 55})
+        guard !digits.isEmpty else { return false }
+        return digits.reduce(0) { $0*8+Int($1-48) } == tarChecksum(data, 0)
+    }
+    // Length-prefixed records may carry binary extended attributes, so parse bytes rather than lines.
+    // Reject size/sparse/charset overrides before libarchive sees them.
+    private static func validatePax(_ data: Data, _ range: Range<Int>, global: Bool) throws {
+        let harmless: Set<String> = ["comment","mtime","atime","ctime","uid","gid","uname","gname","LIBARCHIVE.creationtime","SCHILY.fflags"]
+        var at = range.lowerBound
+        while at < range.upperBound {
+            var cursor = at; var length = 0
+            while cursor < range.upperBound, cursor-at < 6, data[cursor] >= 48, data[cursor] <= 57 { length = length*10+Int(data[cursor]-48); cursor += 1 }
+            guard cursor > at, data[at] != 48, cursor < range.upperBound, data[cursor] == 32, length <= range.upperBound-at, at+length-1 > cursor, data[at+length-1] == 10 else { throw failure("Malformed PAX record") }
+            let record = data[cursor+1..<at+length-1]
+            guard let equal = record.firstIndex(of:61), let key = String(data:Data(record[..<equal]),encoding:.utf8), !key.isEmpty else { throw failure("Malformed PAX record") }
+            // Extended attributes are neither shown nor applied; their values may be any bytes.
+            let attribute = key.hasPrefix("LIBARCHIVE.xattr.") || key.hasPrefix("SCHILY.xattr.")
+            guard attribute || harmless.contains(key) || (!global && (key == "path" || key == "linkpath")) else { throw failure("Unsupported PAX attribute") }
+            guard attribute || String(data:Data(record[(equal+1)...]),encoding:.utf8) != nil else { throw failure("Invalid PAX metadata") }
+            at += length
         }
     }
     private static func validateTar(_ data: Data, checkpoint: () throws -> Void) throws {
@@ -69,24 +118,17 @@ enum ArchiveReader {
             }
             entries += 1; guard entries <= 40_000 else { throw failure("Too many TAR headers") }
             let expected = try octal(offset+148,8)
-            let sum = (0..<512).reduce(0) { $0 + ((148..<156).contains($1) ? 32 : Int(data[offset+$1])) }
-            guard expected == sum else { throw failure("TAR checksum mismatch") }
+            guard expected == tarChecksum(data, offset) else { throw failure("TAR checksum mismatch") }
             let size = try octal(offset+124,12); let type = data[offset+156]
-            guard size <= maximumEntry, [UInt8(0),48,53,120,76].contains(type) else { throw failure("Unsupported TAR entry or size") }
-            guard data[offset+157..<offset+257].allSatisfy({$0 == 0}) else { throw failure("TAR links are unsupported") }
+            guard size <= maximumEntry, [UInt8(0),48,49,50,53,120,103,76,75].contains(type) else { throw failure("Unsupported TAR entry or size") }
+            // Hard (49) and symbolic (50) links are listed without a payload; other entries cannot name a target.
+            let link = type == 49 || type == 50
+            guard link ? size == 0 : data[offset+157..<offset+257].allSatisfy({$0 == 0}) else { throw failure("Invalid TAR link entry") }
             guard offset+512+size <= data.count else { throw failure("Truncated TAR payload") }
-            if type == 120 || type == 76 {
+            if [120,103,76,75].contains(type) {
                 metadata += size
                 guard size <= 32_768, metadata <= 2_097_152 else { throw failure("TAR metadata limit") }
-                if type == 120 {
-                    guard let text = String(data:data.subdata(in:offset+512..<offset+512+size),encoding:.utf8) else { throw failure("Invalid PAX metadata") }
-                    // Reject size/link/sparse overrides before libarchive sees them.
-                    for line in text.split(separator:"\n") {
-                        guard let space = line.firstIndex(of:" "), Int(line[..<space]) == line.utf8.count+1, let equal = line.firstIndex(of:"="), space < equal else { throw failure("Malformed PAX record") }
-                        let key = String(line[line.index(after:space)..<equal])
-                        guard ["path","mtime","atime","ctime","uid","gid","uname","gname"].contains(key) else { throw failure("Unsupported PAX attribute") }
-                    }
-                }
+                if type == 120 || type == 103 { try validatePax(data, offset+512..<offset+512+size, global:type == 103) }
             }
             offset += 512+((size+511)/512)*512
         }
@@ -116,6 +158,8 @@ enum ArchiveReader {
             let nameLength = try number(offset+28,2); let extraLength = try number(offset+30,2)
             let local = try number(offset+42,4)
             guard nameLength <= 4096, extraLength <= 1024, size <= maximumEntry, compressed <= maximumInput else { throw failure("ZIP metadata/entry limit") }
+            // libarchive buffers a symbolic link's target while reading its header; keep that small.
+            if try number(offset+38,4) >> 28 == 0xa { guard size <= 4096, compressed <= 4096 else { throw failure("ZIP link target limit") } }
             metadata += nameLength+extraLength; decoded += size
             guard metadata <= 8_388_608, decoded <= maximumDecoded else { throw failure("ZIP aggregate limit") }
             guard try number(local,4) == 0x04034b50, try number(local+8,2) == method, try number(local+6,2) == flags else { throw failure("ZIP local/central mismatch") }
@@ -175,18 +219,18 @@ enum ArchiveReader {
         let input = try unpack(source,checkpoint:checkpoint)
         if input.starts(with:[0x50,0x4b]) { try validateZip(input) }
         else {
-            do { try validateTar(input,checkpoint:checkpoint) }
-            catch {
-                let ext = url.pathExtension.lowercased()
-                let nameLower = url.lastPathComponent.lowercased()
-                let isSingleCompressedFile = (isGzip || isBzip2) && (ext == "gz" || ext == "bz2") && !nameLower.hasSuffix(".tar.gz") && !nameLower.hasSuffix(".tar.bz2")
-                guard isSingleCompressedFile, input.count <= maximumEntry else { throw error }
+            let ext = url.pathExtension.lowercased()
+            let nameLower = url.lastPathComponent.lowercased()
+            let isSingleCompressedFile = (isGzip || isBzip2) && (ext == "gz" || ext == "bz2") && !nameLower.hasSuffix(".tar.gz") && !nameLower.hasSuffix(".tar.bz2")
+            if isSingleCompressedFile && !startsWithTarHeader(input) {
+                guard input.count <= maximumEntry else { throw failure("The decompressed file is larger than the 32 MiB preview limit") }
                 let rawName = url.deletingPathExtension().lastPathComponent
                 let safeName = (try? safePath(rawName)).flatMap({ $0.isEmpty ? nil : $0 }) ?? "content"
                 let item = ArchiveItem(path: safeName, directory: false, size: Int64(input.count), modified: nil)
                 let listing = ArchiveListing(items: [item], compressedBytes: source.count, format: isGzip ? "GZip" : "BZip2")
                 return (listing, selected == safeName ? input : nil, collectAll ? [safeName: input] : [:])
             }
+            try validateTar(input,checkpoint:checkpoint)
         }
         return try input.withUnsafeBytes { raw in
             guard let a = archive_read_new() else { throw failure("Archive reader unavailable") }
@@ -215,7 +259,10 @@ enum ArchiveReader {
                 namesBytes += path.utf8.count
                 guard namesBytes <= 4_194_304 else { throw failure("Archive path metadata exceeds 4 MiB") }
                 let mode = archive_entry_filetype(entry)
-                guard archive_entry_symlink(entry) == nil, archive_entry_hardlink(entry) == nil, mode == S_IFREG || mode == S_IFDIR else { throw failure("Links and special archive entries are unsupported") }
+                let symbolic = mode == S_IFLNK || archive_entry_symlink(entry) != nil
+                let isLink = symbolic || archive_entry_hardlink(entry) != nil
+                guard isLink || mode == S_IFREG || mode == S_IFDIR else { throw failure("Special archive entries are unsupported") }
+                let target = isLink ? displayTarget((symbolic ? archive_entry_symlink_utf8(entry) : archive_entry_hardlink_utf8(entry)).flatMap { String(validatingUTF8:$0) }) : nil
                 guard archive_entry_is_encrypted(entry) == 0 else { throw failure("Encrypted archives are unsupported") }
                 let size = archive_entry_size(entry)
                 guard size >= 0, size <= maximumEntry else { throw failure("Archive entry exceeds 32 MiB limit") }
@@ -227,10 +274,11 @@ enum ArchiveReader {
                         if let previous = items[parent], !previous.directory { throw failure("Conflicting archive paths") }
                         if items[parent] == nil { items[parent] = ArchiveItem(path:parent,directory:true,size:0,modified:nil) }
                     }
-                    if let previous = items[path], previous.directory && mode != S_IFDIR { throw failure("Conflicting archive paths") }
-                    items[path] = ArchiveItem(path:path,directory:mode == S_IFDIR,size:size,modified:archive_entry_mtime_is_set(entry) != 0 ? Date(timeIntervalSince1970:Double(archive_entry_mtime(entry))) : nil)
+                    if let previous = items[path], previous.directory && (isLink || mode != S_IFDIR) { throw failure("Conflicting archive paths") }
+                    items[path] = ArchiveItem(path:path,directory:mode == S_IFDIR && !isLink,size:isLink ? 0 : size,modified:archive_entry_mtime_is_set(entry) != 0 ? Date(timeIntervalSince1970:Double(archive_entry_mtime(entry))) : nil,link:target)
                     guard items.count <= 20_000 else { throw failure("Archive hierarchy exceeds 20,000 nodes") }
                 }
+                if isLink && path == selected { throw failure("Links are listed but not opened") }
                 let shouldBuffer = (path == selected) || (collectAll && mode == S_IFREG && !path.isEmpty)
                 var decoded = 0; var bytes = Data()
                 while true {
@@ -242,9 +290,9 @@ enum ArchiveReader {
                     guard decoded <= maximumEntry, total <= maximumDecoded, decoded <= size else { throw failure("Archive decompression limit exceeded") }
                     if shouldBuffer { bytes.append(contentsOf:buffer.prefix(read)) }
                 }
-                guard mode != S_IFREG || decoded == size else { throw failure("Truncated archive entry") }
+                guard isLink || mode != S_IFREG || decoded == size else { throw failure("Truncated archive entry") }
                 if path == selected { output = bytes }
-                if collectAll && mode == S_IFREG && !path.isEmpty { collected[path] = bytes }
+                if collectAll && !isLink && mode == S_IFREG && !path.isEmpty { collected[path] = bytes }
             }
             return (ArchiveListing(items:Array(items.values),compressedBytes:source.count,format:archive_format_name(a).map{String(cString:$0)} ?? "Archive"), output, collected)
         }

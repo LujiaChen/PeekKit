@@ -54,6 +54,25 @@ import Darwin
             } }
         }
         check("markdownTableCellsHaveContinuousBordersAndSpacing",cells >= 120 && tablesNormalized && tableIdentities.count == 1)
+        // Blocks inside list items must keep their own lines, styling and content.
+        let listSource = "1. Install it:\n\n   ```sh\n   brew install foo\n   ```\n\n   Then run it.\n\n2. Next\n\n- [x] Done\n- Options:\n\n  | A | B |\n  | --- | --- |\n  | cellone | celltwo |\n\n- Quote\n  > quoted\n\n- Outer\n  - Inner\n"
+        let list = try nativeMarkdown(listSource)
+        let listLines = list.string.components(separatedBy:"\n")
+        func listAttribute(_ key: NSAttributedString.Key, _ word: String) -> Any? {
+            let range = (list.string as NSString).range(of:word)
+            return range.location == NSNotFound ? nil : list.attribute(key,at:range.location,effectiveRange:nil)
+        }
+        func listIndent(_ word: String) -> CGFloat { (listAttribute(.paragraphStyle,word) as? NSParagraphStyle)?.headIndent ?? -1 }
+        check("listBlocksKeepSeparateLines", ["1. Install it:","brew install foo","Then run it.","2. Next","• Quote","quoted","• Outer","• Inner"].allSatisfy(listLines.contains))
+        check("listCodeIsMonospaced", (listAttribute(.font,"brew") as? NSFont)?.isFixedPitch == true && listAttribute(.backgroundColor,"brew") != nil && listIndent("brew") > listIndent("Install it"))
+        check("listTableIsKept", (listAttribute(.paragraphStyle,"celltwo") as? NSParagraphStyle)?.textBlocks.first is NSTextTableBlock)
+        check("listNestingIndents", listIndent("Inner") > listIndent("Outer") && listIndent("quoted") > listIndent("Quote"))
+        check("listTaskMarkerShownOnce", listLines.contains("☑ Done"))
+        let archiveURL = base.appendingPathComponent("a.zip")
+        var loadState = ArchiveLoadState(); let firstLoad = loadState.taskID(for:archiveURL)
+        loadState.retry(); let afterFailure = loadState.taskID(for:archiveURL)
+        loadState.cancel(); let afterCancel = loadState.taskID(for:archiveURL); loadState.retry()
+        check("archiveRetryStartsNewLoad", Set([firstLoad,afterFailure,afterCancel,loadState.taskID(for:archiveURL)]).count == 4 && !loadState.cancelled)
         func settle(_ condition: @MainActor () -> Bool) async throws { for _ in 0..<500 { if condition() { return }; try await Task.sleep(nanoseconds: 10_000_000) } }
         let model = FolderModel(root: base, preferences: prefs); model.load()
         try await settle { !model.loading && model.visible.count == 4 }
