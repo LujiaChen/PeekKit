@@ -175,18 +175,27 @@ with tempfile.TemporaryDirectory(prefix='PeekKit distribution tests ') as tmp:
     (target / 'Contents/old-marker').unlink()
 
     # Stand-ins for a running installed copy and an unrelated process of the same name.
+    # Compiled here because macOS 15 kills re-signed copies of Apple's arm64e tools.
+    sleeper = base / 'sleeper'
+    (base / 'sleeper.c').write_text('#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n')
+    command('/usr/bin/xcrun', 'clang', '-arch', 'arm64', base / 'sleeper.c', '-o', sleeper)
+
     def running(folder):
         folder.mkdir(parents=True, exist_ok=True)
         program = folder / 'PeekKit'
-        shutil.copy('/bin/sleep', program)
-        command('/usr/bin/codesign', '--force', '--sign', '-', program)
-        return subprocess.Popen([str(program), '60'])
+        shutil.copy(sleeper, program)
+        return subprocess.Popen([str(program)])
+
     inside, outside = running(target / 'Contents/Helpers'), running(base / 'Unrelated')
     time.sleep(0.5)
-    alive = inside.poll() is None and outside.poll() is None
-    done = install(target).returncode == 0
+    alive = (inside.poll(), outside.poll())
+    done = install(target)
     time.sleep(0.5)
-    check('installStopsOnlyTheReplacedCopy', alive and done and inside.poll() is not None and outside.poll() is None)
+    ended = (inside.poll(), outside.poll())
+    stopped = alive == (None, None) and done.returncode == 0 and ended[0] is not None and ended[1] is None
+    if not stopped:
+        print('before:', alive, 'after:', ended, 'install:', done.returncode, done.stderr)
+    check('installStopsOnlyTheReplacedCopy', stopped)
     for process in (inside, outside):
         process.kill()
         process.wait()
