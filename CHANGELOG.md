@@ -2,7 +2,7 @@
 
 ## 1.5.0 — Code viewer & archive compatibility (build 11)
 
-- Add a code and text viewer for files opened inside folders and archives: syntax colours for 27 languages and formats, line numbers, find (`⌘F`, `⌘G`), optional line wrapping and copy. The first 128 KB of a file is shown.
+- Add a code and text viewer for files opened inside folders and archives: syntax colours for 27 languages and formats, line numbers, find, optional line wrapping and copy. Finder keeps key presses for itself, so in Quick Look you find text by selecting it or pasting it with a button. The first 128 KB of a file is shown.
 - Preview source files that macOS does not identify as text (Rust, Go, Kotlin, Lua, `.conf`, `.env`) and extensionless text such as `README` and `Makefile`. Binary files are detected and not shown as text.
 - Read GB18030 / GBK Chinese text in folder and archive previews.
 - Add `install.sh` to build and install from source in one step. It replaces only PeekKit and keeps the old app until the new one is verified.

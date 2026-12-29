@@ -89,6 +89,13 @@ final class CodeDocument: @unchecked Sendable {
         return max(0, low - 1)
     }
 
+    static let maximumTerm = 200
+    /// First line of selected or pasted text, or nil when there is nothing useful to look for.
+    static func searchTerm(_ value: String) -> String? {
+        let line = value.prefix(4_096).split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.utf16.count <= maximumTerm && line.contains(where: { !$0.isWhitespace }) ? line : nil
+    }
+
     static let maximumMatches = 2_000
     func matches(_ query: String) -> [NSRange] {
         guard !query.isEmpty else { return [] }
