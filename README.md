@@ -23,7 +23,7 @@ Browse folders, analyze disk usage, inspect archives, and read Markdown & large 
 - **Background Space Analysis** — Recursively measure logical size and allocated disk blocks without blocking the UI or triggering iCloud downloads. Inspect extension breakdowns, top 20 largest files and nested folders, and copy summaries as JSON or CSV.
 - **Safe Archive Inspection** — Browse `ZIP`, `TAR`, `TGZ`, `TBZ2`, `7z` (Copy/LZMA1/LZMA2), and single-file `.gz` / `.bz2` archives without extracting to disk, with strict header preflighting and fail-closed limits against unsafe paths or decompression bombs.
 - **Offline Markdown & Large PDFs** — Render Markdown with tables, syntax-highlighted code blocks, and checklists in light or dark appearance (plus Source toggle), and scroll large file-backed PDFs smoothly with zoom and a native page menu.
-- **Code & Text Viewer** — Open source files inside folders and archives with syntax colours, line numbers, find (`⌘F`), line wrapping and copy, including types macOS does not recognise such as Rust, Go and `.env`.
+- **Code & Text Viewer** — Open source files inside folders and archives with syntax colours, line numbers, find by selecting text, line wrapping and copy, including types macOS does not recognise such as Rust, Go and `.env`.
 - **Native & Zero Dependencies** — Built purely with Swift, SwiftUI, and AppKit as two sandboxed Quick Look extensions (`PeekKit Folder` and `PeekKit Markdown`) with no third-party Swift packages and no network entitlement.
 
 ## Screenshots
@@ -64,7 +64,7 @@ Move `.build/PeekKit.app` to `/Applications` (or run `./install.sh` instead of `
 
 ## Documentation
 
-- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.4.0)
+- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.5.0)
 - [Disk Analysis Definitions & Limits](docs/ANALYSIS.md) — Logical vs. allocated size, symlinks, hard links, and cloud placeholders
 - [Archive Security Limits](docs/ARCHIVES.md) — Supported codecs, memory budgets, and fail-closed rules
 - [PDF Architecture](docs/PDF.md) — Descriptor-pinned file-backed viewing

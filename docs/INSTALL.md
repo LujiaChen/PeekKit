@@ -98,11 +98,11 @@ Install/select Xcode and its macOS SDK, then:
 git clone https://github.com/LujiaChen/PeekKit.git
 cd PeekKit
 # For a reproducible release, check out its published tag before building.
-git checkout v1.3.3
+git checkout v1.5.0
 ./build.sh
 ```
 
-On versions that include `install.sh`, `./install.sh` does the build and installation
+From version 1.5.0, `./install.sh` does the build and installation
 in one step. It verifies the new app before moving the old one, restores the old one
 if the swap fails, quits only the copy being replaced, then registers both extensions
 through `install-app.sh` and opens PeekKit. It replaces only an existing PeekKit and

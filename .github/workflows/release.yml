@@ -51,6 +51,7 @@ jobs:
           ./Tests/registration.sh
           ./Tests/run.sh
           ./Tests/archive.sh
+          ./Tests/code.sh
           ./Tests/browser.sh
           ./Tests/pdf.sh
       - name: Build main application and extensions with ad-hoc signing

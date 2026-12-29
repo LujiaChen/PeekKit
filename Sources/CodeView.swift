@@ -4,6 +4,13 @@ import SwiftUI
 /// Read-only source viewer: line numbers, find, wrapping and copy.
 struct CodeView: View {
     let document: CodeDocument
+    /// Finder keeps key presses for itself while Quick Look is open, so nothing there may need typing.
+    var canType = CodeView.hostDeliversKeys
+    #if FOLDER_EXTENSION
+    static let hostDeliversKeys = false
+    #else
+    static let hostDeliversKeys = true
+    #endif
     @AppStorage("codeWrapLines") private var wraps = false
     @State private var query = ""
     @State private var matches: [NSRange] = []
@@ -18,12 +25,21 @@ struct CodeView: View {
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Find", text: $query).textFieldStyle(.plain).frame(width: 130).focused($finding)
-                        .onSubmit { step(1) }.onExitCommand { query = "" }
+                    if canType {
+                        TextField("Find", text: $query).textFieldStyle(.plain).frame(width: 130).focused($finding)
+                            .onSubmit { step(1) }.onExitCommand { query = "" }
+                    } else if query.isEmpty {
+                        Text("Select text to find it").foregroundStyle(.secondary).fixedSize()
+                        PasteButton(payloadType: String.self) { values in
+                            Task { @MainActor in if let term = CodeDocument.searchTerm(values.first ?? "") { find(term) } }
+                        }.labelStyle(.iconOnly).controlSize(.small).help("Find the text on the clipboard")
+                    } else {
+                        Text(query).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150).fixedSize(horizontal: true, vertical: false)
+                    }
                     if !query.isEmpty {
                         Text(position).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                        Button { step(-1) } label: { Image(systemName: "chevron.up") }.help("Previous match (⇧⌘G)").accessibilityLabel("Previous match").keyboardShortcut("g", modifiers: [.command, .shift]).disabled(matches.isEmpty)
-                        Button { step(1) } label: { Image(systemName: "chevron.down") }.help("Next match (⌘G)").accessibilityLabel("Next match").keyboardShortcut("g", modifiers: .command).disabled(matches.isEmpty)
+                        Button { step(-1) } label: { Image(systemName: "chevron.up") }.help(canType ? "Previous match (⇧⌘G)" : "Previous match").accessibilityLabel("Previous match").keyboardShortcut("g", modifiers: [.command, .shift]).disabled(matches.isEmpty)
+                        Button { step(1) } label: { Image(systemName: "chevron.down") }.help(canType ? "Next match (⌘G)" : "Next match").accessibilityLabel("Next match").keyboardShortcut("g", modifiers: .command).disabled(matches.isEmpty)
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search")
                     }
                 }.buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 5).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
@@ -34,11 +50,11 @@ struct CodeView: View {
             }.padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
             if document.text.isEmpty { Text("This file is empty").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else { CodeTextView(document: document, wraps: wraps, matches: matches, current: current) }
+            else { CodeTextView(document: document, wraps: wraps, matches: matches, current: current, selected: canType ? nil : { term, range in find(term, at: range) }) }
             if document.truncated { Divider(); Text("Preview limited to the first 128 KB.").font(.caption).foregroundStyle(.secondary).padding(6) }
         }
-        .background(Button("Find in file") { finding = true }.keyboardShortcut("f", modifiers: .command).hidden())
-        .onChange(of: query) { matches = document.matches(query); current = 0 }
+        .background { if canType { Button("Find in file") { finding = true }.keyboardShortcut("f", modifiers: .command).hidden() } }
+        .onChange(of: query) { if canType || query.isEmpty { find(query) } }
     }
     private var summary: String {
         let lines = "\(document.lineCount.formatted()) \(document.lineCount == 1 ? "line" : "lines")"
@@ -46,6 +62,12 @@ struct CodeView: View {
     }
     private var position: String {
         matches.isEmpty ? "None" : "\(current + 1) of \(matches.count)\(matches.count == CodeDocument.maximumMatches ? "+" : "")"
+    }
+    /// Starts at the selected occurrence, so choosing a word never moves the text under the pointer.
+    private func find(_ term: String, at range: NSRange? = nil) {
+        query = term
+        matches = document.matches(term)
+        current = range.flatMap { range in matches.lastIndex { $0.location <= range.location } } ?? 0
     }
     private func step(_ offset: Int) {
         guard !matches.isEmpty else { return }
@@ -58,15 +80,18 @@ struct CodeTextView: NSViewRepresentable {
     let wraps: Bool
     let matches: [NSRange]
     let current: Int
+    var selected: ((String, NSRange) -> Void)?
     func makeNSView(context: Context) -> CodeScrollView { CodeScrollView(document: document) }
     func updateNSView(_ view: CodeScrollView, context: Context) {
+        view.selected = selected
         view.show(document)
         view.setWraps(wraps)
         view.mark(matches, current: current)
     }
 }
 
-final class CodeScrollView: NSScrollView {
+final class CodeScrollView: NSScrollView, NSTextViewDelegate {
+    var selected: ((String, NSRange) -> Void)?
     let text: NSTextView
     private(set) var document: CodeDocument
     private(set) var wraps: Bool?
@@ -86,6 +111,7 @@ final class CodeScrollView: NSScrollView {
         text.layoutManager?.allowsNonContiguousLayout = true
         text.setAccessibilityLabel("File contents")
         documentView = text
+        text.delegate = self
         text.textStorage?.setAttributedString(document.attributed)
         let ruler = LineNumberRuler(owner: self)
         verticalRulerView = ruler; hasVerticalRuler = true; rulersVisible = true
@@ -101,6 +127,14 @@ final class CodeScrollView: NSScrollView {
         text.textStorage?.setAttributedString(value.attributed)
         text.scroll(.zero)
         (verticalRulerView as? LineNumberRuler)?.fit()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard let selected else { return }
+        let range = text.selectedRange()
+        guard range.length > 0, range.length <= CodeDocument.maximumTerm, NSMaxRange(range) <= (document.text as NSString).length,
+              let term = CodeDocument.searchTerm((document.text as NSString).substring(with: range)) else { return }
+        selected(term, range)
     }
 
     func setWraps(_ value: Bool) {

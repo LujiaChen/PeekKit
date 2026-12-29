@@ -119,6 +119,23 @@ import SwiftUI
             settle { visible(390) }
             check("returnMovesToNextMatch", visible(390))
         } else { check("typingInFindShowsFirstMatch", false) }
+        // Quick Look version: no key press is needed or offered.
+        hosted.contentView = NSHostingView(rootView: CodeView(document: code, canType: false))
+        settle { parts().code != nil }
+        if let shown = parts().code {
+            check("quickLookHasNoTextField", parts().field == nil)
+            func mark(_ range: NSRange) -> NSColor? { shown.text.layoutManager!.temporaryAttribute(.backgroundColor, atCharacterIndex: range.location, effectiveRange: nil) as? NSColor }
+            let nines = code.matches("value39")
+            shown.text.scrollRangeToVisible(nines[3]); let before = shown.contentView.bounds.origin
+            shown.text.setSelectedRange(nines[3])
+            settle { mark(nines[3]) != nil }
+            check("selectingTextFindsEveryMatch", nines.allSatisfy { mark($0) != nil })
+            check("selectedOccurrenceIsCurrent", mark(nines[3]) != mark(nines[2]) && mark(nines[2]) == mark(nines[0]))
+            check("selectingDoesNotScroll", shown.contentView.bounds.origin == before)
+            shown.text.setSelectedRange(NSRange(location: nines[3].location, length: 0)); RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            check("clickingKeepsSearch", mark(nines[0]) != nil)
+        } else { check("quickLookHasNoTextField", false) }
+        check("searchTermIsUsable", CodeDocument.searchTerm("a b\nc") == "a b" && CodeDocument.searchTerm(" \n") == nil && CodeDocument.searchTerm("") == nil && CodeDocument.searchTerm(String(repeating: "x", count: 201)) == nil)
         func rgb(_ token: CodeToken, _ name: NSAppearance.Name) -> CGFloat {
             var level: CGFloat = 0
             NSAppearance(named: name)!.performAsCurrentDrawingAppearance { let c = token.color.usingColorSpace(.sRGB)!; level = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent }
