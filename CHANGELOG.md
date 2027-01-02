@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1 — Filter without typing in Quick Look (build 12)
+
+- Filter folders and archives in Quick Look without typing: choose a file type from a menu, or paste a copied name. Finder keeps key presses for itself while Quick Look is open, so the old text fields could not be used there. The PeekKit app keeps them.
+- Label the Paste button in the code viewer, so it is no longer easy to confuse with Copy.
+- Stop showing keyboard shortcuts in Quick Look that only work in the PeekKit app.
+
 ## 1.5.0 — Code viewer & archive compatibility (build 11)
 
 - Add a code and text viewer for files opened inside folders and archives: syntax colours for 27 languages and formats, line numbers, find, optional line wrapping and copy. Finder keeps key presses for itself, so in Quick Look you find text by selecting it or pasting it with a button. The first 128 KB of a file is shown.

@@ -18,7 +18,7 @@ for KIND in Folder Markdown; do
   EXTENSION="$DESTINATION/Contents/PlugIns/PeekKit${KIND}Preview.appex"
   mkdir -p "$EXTENSION/Contents/MacOS" "$EXTENSION/Contents/Resources"
   if [[ "$KIND" == Folder ]]; then
-    SOURCES=(FolderAnalysis FolderAnalysisModel FolderAnalysisView AnalysisExport LocalFilePolicy FolderEntry FolderModel CodeHighlight CodeDocument CodeView PreviewPayload FileInspection FileInspectorView FileBackedPDF PDFContent SevenZipReader ArchiveReader ArchiveBrowser FolderBrowser MarkdownDocument PreviewViewController MarkdownContent PreviewController)
+    SOURCES=(FolderAnalysis FolderAnalysisModel FolderAnalysisView AnalysisExport LocalFilePolicy FolderEntry FolderModel CodeHighlight CodeDocument NameFilter CodeView PreviewPayload FileInspection FileInspectorView FileBackedPDF PDFContent SevenZipReader ArchiveReader ArchiveBrowser FolderBrowser MarkdownDocument PreviewViewController MarkdownContent PreviewController)
     DEFINES=(-D FOLDER_EXTENSION)
   else
     SOURCES=(FolderAnalysis LocalFilePolicy MarkdownDocument PreviewProvider)

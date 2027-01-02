@@ -19,7 +19,7 @@ Browse folders, analyze disk usage, inspect archives, and read Markdown & large 
 
 ## Features
 
-- **Folder Browsing in Quick Look** — Switch between Grid, List, and lazily expanded Tree views. Sort by name, date, size, or type, filter names in memory without rescanning disk, toggle hidden files (`⇧⌘.`), and navigate with keyboard shortcuts (`⌘[`, `⌘F`, `⌘R`).
+- **Folder Browsing in Quick Look** — Switch between Grid, List, and lazily expanded Tree views. Sort by name, date, size, or type, filter by file type or a copied name without rescanning disk, and toggle hidden files. Finder keeps key presses for itself while Quick Look is open, so everything works with the mouse; typing a filter and the shortcuts `⌘F`, `⌘[`, `⌘R` and `⇧⌘.` work in the PeekKit app.
 - **Background Space Analysis** — Recursively measure logical size and allocated disk blocks without blocking the UI or triggering iCloud downloads. Inspect extension breakdowns, top 20 largest files and nested folders, and copy summaries as JSON or CSV.
 - **Safe Archive Inspection** — Browse `ZIP`, `TAR`, `TGZ`, `TBZ2`, `7z` (Copy/LZMA1/LZMA2), and single-file `.gz` / `.bz2` archives without extracting to disk, with strict header preflighting and fail-closed limits against unsafe paths or decompression bombs.
 - **Offline Markdown & Large PDFs** — Render Markdown with tables, syntax-highlighted code blocks, and checklists in light or dark appearance (plus Source toggle), and scroll large file-backed PDFs smoothly with zoom and a native page menu.
@@ -64,7 +64,7 @@ Move `.build/PeekKit.app` to `/Applications` (or run `./install.sh` instead of `
 
 ## Documentation
 
-- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.5.0)
+- [Changelog](CHANGELOG.md) — Release history (v1.1.0 – v1.5.1)
 - [Disk Analysis Definitions & Limits](docs/ANALYSIS.md) — Logical vs. allocated size, symlinks, hard links, and cloud placeholders
 - [Archive Security Limits](docs/ARCHIVES.md) — Supported codecs, memory budgets, and fail-closed rules
 - [PDF Architecture](docs/PDF.md) — Descriptor-pinned file-backed viewing

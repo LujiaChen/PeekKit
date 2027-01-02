@@ -16,6 +16,7 @@ struct ArchiveLoadState: Equatable {
 struct ArchiveBrowser: View {
     let url: URL
     var embedded: Bool = false
+    var canType = PreviewHost.deliversKeys
     @State private var load = ArchiveLoadState()
     @FocusState private var browserFocused: Bool
     @State private var session: ArchiveReader.ArchiveSession?
@@ -23,20 +24,27 @@ struct ArchiveBrowser: View {
     @State private var error: String?
     @State private var current = ""
     @State private var query = ""
+    @State private var type: String?
+    @State private var types: [FileType] = []
+    private var filter: NameFilter { NameFilter(query: query, type: type) }
     @State private var sort = "Name"
     @AppStorage("archiveTree") private var tree = true
     @State private var expanded: Set<String> = []
     @State private var rows: [ArchiveItem] = []
     @State private var selected: ArchiveItem?
     @State private var focused: String?
-    private var presentationID: String { [url.absoluteString,current,query,sort,String(tree),expanded.sorted().joined(separator:"|"),String(listing?.items.count ?? -1)].joined(separator:"|") }
+    private var presentationID: String { [url.absoluteString,current,query,type ?? "*",sort,String(tree),expanded.sorted().joined(separator:"|"),String(listing?.items.count ?? -1)].joined(separator:"|") }
     var body: some View {
         VStack(spacing:12) {
             toolbar
             ZStack {
                 if let listing {
                     VStack(spacing:12) {
-                        HStack { Image(systemName:"magnifyingglass"); TextField("Search archive paths",text:$query).textFieldStyle(.roundedBorder) }
+                        HStack {
+                            Image(systemName:"magnifyingglass")
+                            if canType { TextField("Search archive paths",text:$query).textFieldStyle(.roundedBorder) }
+                            else { TypeFilterBar(query:$query,type:$type,types:types,noun:"name or path") }
+                        }
                         Text("\(listing.format) · \(fileSize(Int64(listing.compressedBytes))) archive · \(listing.items.count) nodes").font(.caption).foregroundStyle(.secondary)
                         contentRows
                         HStack { Button("Archive root") { current = "" }; Text(current).lineLimit(1); Spacer(); Text("Uncompressed sizes · no disk extraction").foregroundStyle(.secondary) }.font(.caption)
@@ -60,14 +68,17 @@ struct ArchiveBrowser: View {
         }.padding(16).frame(minWidth:600,maxWidth:.infinity,minHeight:400,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
         .onChange(of:url) { load = ArchiveLoadState() }
         .task(id:load.taskID(for:url)) {
-            session = nil; error = nil; selected = nil; rows = []; current = ""; expanded = []; focused = nil; query = ""
+            session = nil; error = nil; selected = nil; rows = []; current = ""; expanded = []; focused = nil; query = ""; type = nil; types = []
             if load.cancelled { error = "Archive reading cancelled"; return }
-            let worker = Task.detached(priority:.userInitiated) { try ArchiveReader.openSession(url) }
+            let worker = Task.detached(priority:.userInitiated) { () -> (ArchiveReader.ArchiveSession,[FileType]) in
+                let session = try ArchiveReader.openSession(url)
+                return (session,FileType.counts(session.listing.items.filter { !$0.directory }.map(\.path)))
+            }
             do {
-                let value = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+                let (value,found) = try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
                 if !Task.isCancelled {
                     Logger(subsystem:"com.lukechen.peekkit",category:"Archive").notice("Archive ready: \(value.listing.items.count) nodes in \(Bundle.main.bundleIdentifier ?? "unknown", privacy:.public)")
-                    session = value
+                    session = value; types = found
                     if CommandLine.arguments.contains("--tree-demo") { tree = true; expanded = Set(value.listing.items.filter(\.directory).map(\.path)) }
                     if CommandLine.arguments.contains("--directory-demo") { tree = false }
                     if (value.listing.format == "GZip" || value.listing.format == "BZip2"), value.listing.items.count == 1, !value.listing.items[0].directory {
@@ -78,10 +89,10 @@ struct ArchiveBrowser: View {
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
         .task(id: presentationID) {
-            let items = listing?.items ?? []; let root = current; let search = query; let mode = tree; let open = expanded; let ordering = sort
+            let items = listing?.items ?? []; let root = current; let filter = filter; let mode = tree; let open = expanded; let ordering = sort
             let worker = Task.detached { () -> [ArchiveItem] in
             let matching = items.filter { item in
-                if !search.isEmpty { return item.path.localizedStandardContains(search) }
+                if filter.isActive { return filter.includes(item.path,isFolder:item.directory) }
                 if !mode { return item.parent == root }
                 let parts = item.path.split(separator:"/")
                 return (1..<parts.count).allSatisfy { open.contains(parts.prefix($0).joined(separator:"/")) }
@@ -120,7 +131,7 @@ struct ArchiveBrowser: View {
                             Button { open(item) } label: {
                                 HStack {
                                     Image(systemName:item.link != nil ? "link" : item.directory ? "folder.fill" : "doc").foregroundStyle(.blue)
-                                    Text(query.isEmpty ? item.name : item.path).lineLimit(1)
+                                    Text(filter.isActive ? item.path : item.name).lineLimit(1)
                                     if let target = item.link { Text("→ "+target).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                                     Spacer()
                                     if !tree && sort == "Modified" {
@@ -130,10 +141,10 @@ struct ArchiveBrowser: View {
                                     Text(item.directory || item.link != nil ? "—" : fileSize(item.size)).monospacedDigit().frame(width:90,alignment:.trailing)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).help(item.link != nil ? "Links are listed but not opened" : item.path)
-                        }.padding(.leading, tree && query.isEmpty ? CGFloat(item.path.split(separator:"/").count-1)*14 : 0).padding(7)
+                        }.padding(.leading, tree && !filter.isActive ? CGFloat(item.path.split(separator:"/").count-1)*14 : 0).padding(7)
                          .background(focused == item.path ? Color.accentColor.opacity(0.15) : .clear).id(item.path)
                     }
-                    if rows.isEmpty { Text(query.isEmpty ? "This archive directory is empty" : "No matches").foregroundStyle(.secondary).padding() }
+                    if rows.isEmpty { Text(filter.isActive ? "No matches" : "This archive directory is empty").foregroundStyle(.secondary).padding() }
                 }
             }.focusable().focused($browserFocused).onAppear { browserFocused = true }.onMoveCommand { direction in
                 if direction == .left {
@@ -156,7 +167,7 @@ struct ArchiveBrowser: View {
             if tree {
                 if !expanded.insert(item.path).inserted { expanded.remove(item.path) }
             } else {
-                current = item.path; query = ""
+                current = item.path; query = ""; type = nil
             }
         } else {
             selected = item

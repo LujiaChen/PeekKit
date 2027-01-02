@@ -26,7 +26,7 @@ Grid, list and tree are alternate presentations of the current directory. Tree c
 | Expand / enter, collapse / back | Right / Left |
 | Open focused entry | Return |
 
-Command shortcuts depend on the hosting window. In the system QLPreviewView test host, ⌘[ was consumed before the extension could act; use the visible Back button there. The model-level arrow/Return behavior is covered automatically; full keyboard delivery through every Finder host is not guaranteed.
+From 1.5.1, the Command shortcuts work only in the PeekKit app, because Finder keeps key presses for itself while Quick Look is open. Command shortcuts depend on the hosting window. In the system QLPreviewView test host, ⌘[ was consumed before the extension could act; use the visible Back button there. The model-level arrow/Return behavior is covered automatically; full keyboard delivery through every Finder host is not guaranteed.
 
 Click disclosure arrows to expand without changing the current directory; click a folder's name to enter it. Context menus offer Reveal in Finder, Copy Path, Open in Default App and Open With. Open With uses the native application chooser. View and sort preferences persist locally; search text and hidden scope reset with a new browser session.
 

@@ -98,7 +98,7 @@ Install/select Xcode and its macOS SDK, then:
 git clone https://github.com/LujiaChen/PeekKit.git
 cd PeekKit
 # For a reproducible release, check out its published tag before building.
-git checkout v1.5.0
+git checkout v1.5.1
 ./build.sh
 ```
 

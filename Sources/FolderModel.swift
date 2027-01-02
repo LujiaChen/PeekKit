@@ -11,11 +11,15 @@ struct TreeRow: Identifiable { var id: URL { entry.url }; let entry: FolderEntry
     @Published var selected: FolderEntry?
     @Published var focused: URL?
     @Published var query = "" { didSet { present() } }
+    @Published var type: String? { didSet { present() } }
+    /// Types in this folder, or in every expanded folder of the tree.
+    @Published private(set) var types: [FileType] = []
+    var filter: NameFilter { NameFilter(query: query, type: type) }
     @Published var loading = false
     @Published var error: String?
     @Published var truncated = false
     @Published var showHidden = false
-    @Published var mode: String { didSet { preferences.set(mode, forKey: "browserMode") } }
+    @Published var mode: String { didSet { preferences.set(mode, forKey: "browserMode"); present() } }
     @Published var sort: String { didSet { preferences.set(sort, forKey: "browserSort"); present() } }
     @Published private(set) var treeRows: [TreeRow] = []
     @Published private(set) var expanded: Set<URL> = []
@@ -45,32 +49,35 @@ struct TreeRow: Identifiable { var id: URL { entry.url }; let entry: FolderEntry
         presentation?.cancel()
         let id = UUID(); presentationID = id
         let input = entries
-        if input.isEmpty { visible = []; treeRows = []; return }
-        let sort = sort; let query = query; let hiddenChildren = children; let expanded = expanded
+        if input.isEmpty { visible = []; treeRows = []; types = []; return }
+        let sort = sort; let filter = filter; let tree = mode == "Tree"; let hiddenChildren = children; let expanded = expanded
         presentation = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> ([FolderEntry], [TreeRow]) in
+            let worker = Task.detached(priority: .userInitiated) { () -> ([FolderEntry], [TreeRow], [FileType]) in
                 let sorted = FolderOrdering.sorted(input, by: sort)
-                let visible = sorted.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+                let visible = sorted.filter { filter.includes($0.name, isFolder: $0.isFolder) }
+                var names = tree ? [] : input.filter { !$0.isFolder }.map(\.name)
                 func rows(_ items: [FolderEntry], depth: Int) -> [TreeRow] {
                     guard depth < 64, !Task.isCancelled else { return [] }
                     var result: [TreeRow] = []
                     for entry in items {
+                        if tree, !entry.isFolder { names.append(entry.name) }
                         let nested = expanded.contains(entry.url) ? rows(FolderOrdering.sorted(hiddenChildren[entry.url] ?? [], by: sort), depth: depth + 1) : []
-                        if query.isEmpty || entry.name.localizedStandardContains(query) || !nested.isEmpty { result.append(TreeRow(entry: entry, depth: depth)); result += nested }
+                        if filter.includes(entry.name, isFolder: entry.isFolder) || !nested.isEmpty { result.append(TreeRow(entry: entry, depth: depth)); result += nested }
                     }
                     return result
                 }
-                return (visible, rows(sorted, depth: 0))
+                let treeRows = rows(sorted, depth: 0)
+                return (visible, treeRows, FileType.counts(names))
             }
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self, self.presentationID == id, !Task.isCancelled else { return }
-            self.visible = result.0; self.treeRows = result.1
+            self.visible = result.0; self.treeRows = result.1; self.types = result.2
         }
     }
     func load(_ url: URL? = nil) {
         if let url {
             guard url.standardizedFileURL.path == root.standardizedFileURL.path || url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path == "/" ? "/" : root.standardizedFileURL.path + "/") else { return }
-            current = url; selected = nil; query = ""
+            current = url; selected = nil; query = ""; type = nil
         }
         dispose()
         let token = generation

@@ -4,13 +4,7 @@ import SwiftUI
 /// Read-only source viewer: line numbers, find, wrapping and copy.
 struct CodeView: View {
     let document: CodeDocument
-    /// Finder keeps key presses for itself while Quick Look is open, so nothing there may need typing.
-    var canType = CodeView.hostDeliversKeys
-    #if FOLDER_EXTENSION
-    static let hostDeliversKeys = false
-    #else
-    static let hostDeliversKeys = true
-    #endif
+    var canType = PreviewHost.deliversKeys
     @AppStorage("codeWrapLines") private var wraps = false
     @State private var query = ""
     @State private var matches: [NSRange] = []
@@ -30,19 +24,17 @@ struct CodeView: View {
                             .onSubmit { step(1) }.onExitCommand { query = "" }
                     } else if query.isEmpty {
                         Text("Select text to find it").foregroundStyle(.secondary).fixedSize()
-                        PasteButton(payloadType: String.self) { values in
-                            Task { @MainActor in if let term = CodeDocument.searchTerm(values.first ?? "") { find(term) } }
-                        }.labelStyle(.iconOnly).controlSize(.small).help("Find the text on the clipboard")
+                        PasteTermButton(help: "Find the text on the clipboard") { find($0) }
                     } else {
                         Text(query).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150).fixedSize(horizontal: true, vertical: false)
                     }
                     if !query.isEmpty {
                         Text(position).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                        Button { step(-1) } label: { Image(systemName: "chevron.up") }.help(canType ? "Previous match (⇧⌘G)" : "Previous match").accessibilityLabel("Previous match").keyboardShortcut("g", modifiers: [.command, .shift]).disabled(matches.isEmpty)
-                        Button { step(1) } label: { Image(systemName: "chevron.down") }.help(canType ? "Next match (⌘G)" : "Next match").accessibilityLabel("Next match").keyboardShortcut("g", modifiers: .command).disabled(matches.isEmpty)
+                        Button { step(-1) } label: { Image(systemName: "chevron.up") }.help(canType ? "Previous match (⇧⌘G)" : "Previous match").accessibilityLabel("Previous match").keyboardShortcut(canType ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil).disabled(matches.isEmpty)
+                        Button { step(1) } label: { Image(systemName: "chevron.down") }.help(canType ? "Next match (⌘G)" : "Next match").accessibilityLabel("Next match").keyboardShortcut(canType ? KeyboardShortcut("g") : nil).disabled(matches.isEmpty)
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search")
                     }
-                }.buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 5).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).frame(height: PasteTermButton.rowHeight).padding(.horizontal, 8).padding(.vertical, 3).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
                 Toggle(isOn: $wraps) { Image(systemName: "arrow.turn.down.left") }.toggleStyle(.button).help("Wrap long lines").accessibilityLabel("Wrap long lines")
                 Button {
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(document.text, forType: .string); copied = true
