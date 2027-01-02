@@ -59,6 +59,7 @@ func fileSize(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCoun
 
 struct FolderBrowser: View {
     @ObservedObject var model: FolderModel
+    var canType = PreviewHost.deliversKeys
     @FocusState private var searchFocused: Bool
     @AppStorage("listColumnType") private var typeColumn = true
     @AppStorage("listColumnModified") private var dateColumn = true
@@ -70,7 +71,7 @@ struct FolderBrowser: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { model.back() } label: { Image(systemName: "chevron.left") }.disabled(model.current == model.root && model.selected == nil).help("Back (⌘[)").keyboardShortcut("[", modifiers: .command)
+                Button { model.back() } label: { Image(systemName: "chevron.left") }.disabled(model.current == model.root && model.selected == nil).help(canType ? "Back (⌘[)" : "Back").keyboardShortcut(canType ? KeyboardShortcut("[") : nil)
                 Image(systemName: "folder.fill").font(.title2).foregroundStyle(.blue)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.current.lastPathComponent).font(.headline).lineLimit(1)
@@ -91,8 +92,10 @@ struct FolderBrowser: View {
                 VStack(spacing: 0) {
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Filter this folder", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
-                        if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
+                        if canType {
+                            TextField("Filter this folder", text: $model.query).textFieldStyle(.plain).focused($searchFocused)
+                            if !model.query.isEmpty { Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
+                        } else { TypeFilterBar(query: $model.query, type: $model.type, types: model.types, noun: "name") }
                     }.padding(9).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal,16).padding(.vertical,10)
                     FolderAnalysisView(analysis: model.analysis, previewFile: model.previewAnalyzedFile)
                     if model.loading { Spacer(); ProgressView("Reading folder…"); Spacer() }
@@ -100,7 +103,7 @@ struct FolderBrowser: View {
                         ContentUnavailableView { Label("Unable to read folder", systemImage: "folder.badge.questionmark") } description: { Text(error) } actions: { Button("Try Again") { model.load() } }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if model.mode == "Tree" ? model.treeRows.isEmpty : model.visible.isEmpty {
-                        ContentUnavailableView(model.query.isEmpty ? "This folder is empty" : "No matching files", systemImage: model.query.isEmpty ? "folder" : "magnifyingglass", description: Text(model.query.isEmpty ? "Files and subfolders will appear here." : "Try another name."))
+                        ContentUnavailableView(model.filter.isActive ? "No matching files" : "This folder is empty", systemImage: model.filter.isActive ? "magnifyingglass" : "folder", description: Text(!model.filter.isActive ? "Files and subfolders will appear here." : canType ? "Try another name." : "Try another name or type."))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if model.mode == "Tree" { tree } else if model.mode == "List" { list } else { grid }
                 }
@@ -123,7 +126,7 @@ struct FolderBrowser: View {
                     }
                 }
                 Spacer(minLength: 12)
-                Text(model.mode == "Tree" ? "\(model.treeRows.count) \(model.treeRows.count == 1 ? "tree row" : "tree rows")" : model.query.isEmpty ? "\(model.entries.count) \(model.entries.count == 1 ? "item" : "items")" : "\(model.visible.count) of \(model.entries.count) items").foregroundStyle(.secondary).fixedSize()
+                Text(model.mode == "Tree" ? "\(model.treeRows.count) \(model.treeRows.count == 1 ? "tree row" : "tree rows")" : !model.filter.isActive ? "\(model.entries.count) \(model.entries.count == 1 ? "item" : "items")" : "\(model.visible.count) of \(model.entries.count) items").foregroundStyle(.secondary).fixedSize()
                 Menu {
                     Toggle("Allocated column",isOn:$allocatedColumn)
                     Toggle("Created column",isOn:$createdColumn)
@@ -132,8 +135,8 @@ struct FolderBrowser: View {
                     Toggle("Type column", isOn:$typeColumn)
                     Toggle("Modified column", isOn:$dateColumn)
                     Toggle("Size column", isOn:$sizeColumn)
-                    Toggle("Show hidden files", isOn: $model.showHidden).keyboardShortcut(".", modifiers: [.command, .shift])
-                    Button("Refresh") { model.load() }.keyboardShortcut("r", modifiers: .command)
+                    Toggle("Show hidden files", isOn: $model.showHidden).keyboardShortcut(canType ? KeyboardShortcut(".", modifiers: [.command, .shift]) : nil)
+                    Button("Refresh") { model.load() }.keyboardShortcut(canType ? KeyboardShortcut("r") : nil)
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -147,7 +150,7 @@ struct FolderBrowser: View {
         }
         .frame(minWidth: 600, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(Button("Find") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).disabled(model.selected != nil).hidden())
+        .background { if canType { Button("Find") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).disabled(model.selected != nil).hidden() } }
         .task { model.load() }
         .onChange(of: model.showHidden) { model.load() }
         .onDisappear { model.dispose() }

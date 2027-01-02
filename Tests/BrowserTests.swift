@@ -85,7 +85,20 @@ import Darwin
         model.query = "a.txt"; try await settle { model.treeRows.count == 2 }
         check("treeFilterKeepsAncestor", model.treeRows.map(\.entry.name) == ["sub", "a.txt"])
         check("filterDoesNotRestartAnalysis", model.analysis.snapshot?.root == rootBefore && model.current == base)
-        model.query = ""; model.toggle(folder); try await settle { !model.treeRows.contains { $0.entry.name == "a.txt" } }
+        model.query = ""; try await settle { model.treeRows.count > 2 }
+        check("treeTypesIncludeExpandedFolders", model.types.first { $0.id == "txt" }.map { type in type.count == model.treeRows.filter { !$0.entry.isFolder && FileType.key($0.entry.name) == "txt" }.count } == true)
+        model.type = "txt"; try await settle { !model.treeRows.isEmpty && model.treeRows.allSatisfy { $0.entry.isFolder || FileType.key($0.entry.name) == "txt" } }
+        check("treeTypeFilterKeepsAncestors", model.treeRows.contains { $0.entry.name == "a.txt" && $0.depth == 1 } && model.treeRows.contains { $0.entry.url == folder.url })
+        model.mode = "List"; try await settle { !model.visible.contains { $0.isFolder } }
+        check("typeFilterHidesFolders", model.visible.allSatisfy { FileType.key($0.name) == "txt" })
+        model.mode = "Tree"; model.type = nil; try await settle { model.treeRows.contains { FileType.key($0.entry.name) != "txt" } }
+        check("typeCountsOrdered", FileType.counts(["a.PNG", "b.png", "README", ".env", "dir/c.txt"]) == [FileType(id: "", count: 2), FileType(id: "png", count: 2), FileType(id: "txt", count: 1)])
+        check("typeCountsBounded", FileType.counts((0..<500).map { "f.x\($0)" }).count == FileType.maximum)
+        check("typeLabels", FileType(id: "swift", count: 26).title == ".swift (26)" && FileType(id: "", count: 3).title == "No extension (3)")
+        let both = NameFilter(query: "src/", type: "swift")
+        check("filterCombinesNameAndType", both.includes("src/A.SWIFT", isFolder: false) && !both.includes("src/a.txt", isFolder: false) && !both.includes("lib/a.swift", isFolder: false) && !both.includes("src/x.swift", isFolder: true))
+        check("filterInactiveShowsAll", !NameFilter().isActive && NameFilter().includes("any", isFolder: true) && NameFilter(type: "").includes("Makefile", isFolder: false))
+        model.toggle(folder); try await settle { !model.treeRows.contains { $0.entry.name == "a.txt" } }
         check("treeCollapse", !model.expanded.contains(folder.url))
         model.toggle(folder); model.toggle(folder); model.load(base.appendingPathComponent("sub/deep"))
         try await settle { !model.loading }
